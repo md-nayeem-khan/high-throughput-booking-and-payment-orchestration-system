@@ -2,711 +2,353 @@
 
 ## Overview
 
-This document describes how data flows through the High-Throughput Booking and Payment Orchestration System, including data ownership, propagation patterns, consistency models, and event-driven workflows.
+This document defines data ownership, the authoritative schemas (keys, constraints, indexes and the queries they serve), the inventory state machine, event schemas, and consistency models. Money is stored exclusively as **integer minor units** ([ADR-012](../docs/trade-offs.md)); all timestamps are `TIMESTAMPTZ`. Sizing and retention live in [capacity-and-slo.md](../docs/capacity-and-slo.md) §6 and are not restated here.
 
 ---
 
-## 🗂 Data Ownership Model
+## Data Ownership Model
 
-### Database-per-Service Pattern
+Database-per-service; no service reads another's tables — cross-service data moves via Kafka events (through the outbox, [ADR-008](../docs/trade-offs.md)) or REST queries.
 
-Each microservice owns its data exclusively. No other service can directly access its database.
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                  Service Boundaries                     │
-├─────────────────────────────────────────────────────────┤
-│                                                         │
-│  ┌────────────────┐         ┌────────────────┐          │
-│  │ Booking Service│         │  Inventory Svc │          │
-│  ├────────────────┤         ├────────────────┤          │
-│  │ Owns:          │         │ Owns:          │          │
-│  │ • bookings     │         │ • inventory    │          │
-│  │ • booking_hist │         │ • reservations │          │
-│  │                │         │                │          │
-│  │ Access via:    │         │ Access via:    │          │
-│  │ REST API only  │         │ REST API only  │          │
-│  └────────────────┘         └────────────────┘          │
-│                                                         │
-│  ┌────────────────┐         ┌────────────────┐          │
-│  │ Payment Service│         │Notification Svc│          │
-│  ├────────────────┤         ├────────────────┤          │
-│  │ Owns:          │         │ Owns:          │          │
-│  │ • payments     │         │ • notifications│          │
-│  │ • transactions │         │ • notify_log   │          │
-│  │                │         │                │          │
-│  │ Access via:    │         │ Access via:    │          │
-│  │ REST API only  │         │ Kafka events   │          │
-│  └────────────────┘         └────────────────┘          │
-│                                                         │
-│  ┌────────────────┐                                     │
-│  │Orchestration   │                                     │
-│  ├────────────────┤                                     │
-│  │ Owns:          │                                     │
-│  │ • saga_inst    │                                     │
-│  │ • saga_steps   │                                     │
-│  │                │                                     │
-│  │ Coordinates:   │                                     │
-│  │ All services   │                                     │
-│  └────────────────┘                                     │
-│                                                         │
-└─────────────────────────────────────────────────────────┘
-```
+| Service | Owns | Others access via |
+|---|---|---|
+| Booking | `bookings`, `booking_history`, `idempotency_keys`, `outbox`, `processed_events` | REST + events |
+| Inventory | `inventory`, `inventory_reservations`, `outbox`, `processed_events` | REST + events |
+| Payment | `payments`, `payment_transactions`, `ledger_entries`, `webhook_events`, `idempotency_keys`, `outbox`, `processed_events` | Saga commands + events |
+| Orchestration | `saga_instances`, `saga_steps`, `recon_*` (reconciliation read store), `outbox`, `processed_events` | Saga replies + events |
+| Notification | `notifications`, `processed_events` | Events only |
 
 ---
 
-## Data Entities and Relationships
-
-### Booking Service Domain
-
-**Primary Entity**: `Booking`
+## Booking Service Schema
 
 ```sql
 CREATE TABLE bookings (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id VARCHAR(100) NOT NULL,
-    inventory_item_id VARCHAR(100) NOT NULL,
-    quantity INTEGER NOT NULL CHECK (quantity > 0),
-    status VARCHAR(50) NOT NULL, -- PENDING, CONFIRMED, COMPLETED, CANCELLED
-    total_amount DECIMAL(10, 2) NOT NULL,
-    payment_id UUID,
-    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMP NOT NULL, -- Auto-cancel after this time
-    cancellation_reason VARCHAR(255),
-    idempotency_key VARCHAR(100) UNIQUE,
-    version BIGINT NOT NULL DEFAULT 0 -- Optimistic locking
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id             VARCHAR(100) NOT NULL,
+    inventory_item_id   VARCHAR(100) NOT NULL,
+    quantity            INTEGER      NOT NULL CHECK (quantity > 0),
+    -- PENDING_PAYMENT, CONFIRMED, COMPLETED, CANCELLED, EXPIRED
+    status              VARCHAR(30)  NOT NULL,
+    status_reason       VARCHAR(50),          -- e.g. TIMEOUT, PAYMENT_ATTEMPTS_EXHAUSTED, USER_CANCELLED
+    amount_minor        BIGINT       NOT NULL CHECK (amount_minor > 0),  -- integer cents (ADR-012)
+    currency            CHAR(3)      NOT NULL DEFAULT 'USD',
+    payment_id          UUID,                 -- set when a payment attempt is initiated
+    payment_attempts    SMALLINT     NOT NULL DEFAULT 0,  -- max 3 per hold window
+    payment_in_flight   BOOLEAN      NOT NULL DEFAULT false, -- true from initiation-accept until the attempt's outcome is recorded; gates cancel and re-initiation
+    expires_at          TIMESTAMPTZ  NOT NULL,            -- hold deadline = payment window (10 min)
+    version             BIGINT       NOT NULL DEFAULT 0,  -- CAS guard for state transitions
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_bookings_user_id ON bookings(user_id);
-CREATE INDEX idx_bookings_status ON bookings(status);
-CREATE INDEX idx_bookings_expires_at ON bookings(expires_at) WHERE status = 'PENDING';
+CREATE INDEX idx_bookings_user_created ON bookings (user_id, created_at DESC); -- history listing, cursor pagination
+CREATE INDEX idx_bookings_expiry ON bookings (expires_at) WHERE status = 'PENDING_PAYMENT'; -- expiry sweep
+CREATE INDEX idx_bookings_item ON bookings (inventory_item_id, status); -- per-item admin queries
 ```
 
-**Relationships**:
-- `inventory_item_id` → External reference to Inventory Service (via API)
-- `payment_id` → External reference to Payment Service (via API)
-- `user_id` → External reference to User Service (assumed external)
+Booking state machine (all transitions are CAS on `status` + `version`):
+
+`PENDING_PAYMENT → CONFIRMED → COMPLETED`; `PENDING_PAYMENT → CANCELLED` (user cancels before paying — releases hold; gated by `payment_in_flight = false`, see the write-path guards below); `PENDING_PAYMENT → EXPIRED` (window elapsed, or 3rd failed payment attempt — reason recorded). `CONFIRMED → CANCELLED` exists only as a manual/admin operation (customer refunds are out of scope; see problem-statement.md).
+
+### Idempotency keys (per owning service — Booking and Payment each have one; ADR-009)
+
+```sql
+CREATE TABLE idempotency_keys (
+    user_id          VARCHAR(100) NOT NULL,
+    idempotency_key  VARCHAR(100) NOT NULL,
+    request_hash     CHAR(64)     NOT NULL,        -- SHA-256 of canonical request body
+    state            VARCHAR(15)  NOT NULL,        -- IN_PROGRESS, COMPLETED
+    resource_id      UUID         NOT NULL,        -- pre-assigned id (bookingId/paymentId) — assigned at gate time
+    lease_expires_at TIMESTAMPTZ  NOT NULL,        -- now() + 60 s; stale IN_PROGRESS is taken over by a retry
+    response_status  SMALLINT,
+    response_body    JSONB,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, idempotency_key)          -- per-user scope (resolves the old global-vs-per-user conflict)
+);
+-- Takeover: a retry that finds IN_PROGRESS past lease_expires_at re-executes with the SAME resource_id;
+-- uniqueness on that id (booking PK, reservations.booking_id) makes the takeover exactly-once (ADR-009).
+-- Purge job: rows older than 7 days. Redis caches COMPLETED responses only.
+```
+
+`INSERT … ON CONFLICT DO NOTHING` is the atomic gate; semantics (`409` on `IN_PROGRESS`, replay on `COMPLETED`, `422` on hash mismatch) are contract-level: [api-contract.md](../docs/api-contract.md).
+
+### Outbox and consumer dedup (present in every producing/consuming service)
+
+```sql
+CREATE TABLE outbox (
+    id             BIGSERIAL    PRIMARY KEY,          -- publish in id order per aggregate
+    event_id       UUID         NOT NULL UNIQUE,
+    aggregate_type VARCHAR(50)  NOT NULL,             -- booking | payment | inventory | saga
+    aggregate_id   UUID         NOT NULL,             -- partition key source
+    event_type     VARCHAR(100) NOT NULL,
+    topic          VARCHAR(100) NOT NULL,
+    payload        JSONB        NOT NULL,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    published_at   TIMESTAMPTZ
+);
+CREATE INDEX idx_outbox_unpublished ON outbox (id) WHERE published_at IS NULL;
+-- Relay: ShedLock singleton loop per service. Each cycle: short claim transaction (mark batch, id order)
+-- → publish with acks=all OUTSIDE any DB transaction (the no-external-calls-in-tx rule holds here too)
+-- → short mark-published transaction. The singleton keeps per-aggregate order in normal operation;
+-- a lease takeover racing a stalled-but-ALIVE old holder can transiently reorder — which is exactly why
+-- no consumer may depend on delivery order for correctness (CAS guards are the invariant; ADR-008).
+-- ~2,500 msg/s capacity per service; purge published rows after 7 days.
+
+CREATE TABLE processed_events (
+    event_id     UUID         NOT NULL,
+    consumer     VARCHAR(100) NOT NULL,
+    processed_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    PRIMARY KEY (event_id, consumer)
+);
+-- Inserted inside the consumer's local transaction; conflict = duplicate delivery = skip. Purged after 7 days.
+```
 
 ---
 
-### Inventory Service Domain
-
-**Primary Entity**: `Inventory`
+## Inventory Service Schema
 
 ```sql
 CREATE TABLE inventory (
-    item_id VARCHAR(100) PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    description TEXT,
-    total_capacity INTEGER NOT NULL CHECK (total_capacity >= 0),
-    available_quantity INTEGER NOT NULL CHECK (available_quantity >= 0),
-    reserved_quantity INTEGER NOT NULL DEFAULT 0 CHECK (reserved_quantity >= 0),
-    price DECIMAL(10, 2) NOT NULL,
-    event_date TIMESTAMP NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    version BIGINT NOT NULL DEFAULT 0, -- Optimistic locking
-    CONSTRAINT check_capacity CHECK (available_quantity + reserved_quantity <= total_capacity)
+    item_id         VARCHAR(100) PRIMARY KEY,
+    name            VARCHAR(255) NOT NULL,
+    total_capacity  INTEGER      NOT NULL CHECK (total_capacity >= 0),
+    reserved        INTEGER      NOT NULL DEFAULT 0 CHECK (reserved >= 0),
+    sold            INTEGER      NOT NULL DEFAULT 0 CHECK (sold >= 0),
+    price_minor     BIGINT       NOT NULL CHECK (price_minor >= 0),
+    currency        CHAR(3)      NOT NULL DEFAULT 'USD',
+    event_date      TIMESTAMPTZ  NOT NULL,
+    version         BIGINT       NOT NULL DEFAULT 0,   -- optimistic lock for ADMIN edits only (ADR-004)
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT chk_no_oversell CHECK (reserved + sold <= total_capacity)   -- the invariant, in the database
 );
-
-CREATE TABLE inventory_reservations (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    item_id VARCHAR(100) NOT NULL REFERENCES inventory(item_id),
-    booking_id UUID NOT NULL,
-    quantity INTEGER NOT NULL CHECK (quantity > 0),
-    status VARCHAR(50) NOT NULL, -- RESERVED, CONFIRMED, RELEASED, EXPIRED
-    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMP NOT NULL
-);
-
-CREATE INDEX idx_inventory_reservations_item_id ON inventory_reservations(item_id);
-CREATE INDEX idx_inventory_reservations_booking_id ON inventory_reservations(booking_id);
-CREATE INDEX idx_inventory_reservations_status ON inventory_reservations(status);
 ```
 
-**Invariant**: `available_quantity >= 0` (enforced by database constraint)
+`available` is **derived**: `total_capacity − reserved − sold`. There is no separately-maintained available column to drift (this replaces the earlier model in which reserve and confirm both decremented `available` and `reserved_quantity` was never written).
+
+### Inventory state transitions (the authoritative table — ADR-004)
+
+Each transition is **one atomic conditional statement** — the decision to mutate is never made from a pre-read. **Zero-rows classification law (applies to every conditional transition in the system, including booking and payment CAS guards)**: when a conditional update matches zero rows, the handler reads the row's *actual* state **in the same transaction** and classifies the outcome — **already in the target state ⇒ idempotent success replay** (reply success); any other state ⇒ the specific failure (reply that). This is what makes saga re-drives safe at and after the pivot: a re-issued `ConfirmInventory` that finds the reservation already `CONFIRMED` replies success, never "hold gone" — without the classification, a sweep re-drive after a dead-lettered reply would misread its own success as a failure and wrongly compensate a paid booking.
+
+| Transition | Trigger | Statement effect | Precondition (in `WHERE`) |
+|---|---|---|---|
+| **Reserve** | `POST /bookings` | `reserved += q` | `reserved + sold + q <= total_capacity` |
+| **Confirm** (pivot) | Saga `ConfirmInventory` | `reserved -= q, sold += q` + reservation `RESERVED→CONFIRMED` | reservation row is `RESERVED` |
+| **Release** | Compensation / user cancel | `reserved -= q` + reservation `→RELEASED` | reservation row is `RESERVED` |
+| **Expire** | Expiry interlock ([payment-orchestration.md §5](payment-orchestration.md)) | `reserved -= q` + reservation `→EXPIRED` | reservation row is `RESERVED` |
+| Admin capacity edit | Admin API | `total_capacity = :new` via `@Version` | optimistic lock; must keep `chk_no_oversell` |
+
+The counter update and the reservation-row state flip happen in one local transaction, so a replayed command (at-least-once delivery) finds the reservation already transitioned and no-ops — idempotency by state guard, not by memory.
+
+Release and Expire travel as **one saga command, `ReleaseHold(reason)`** — `COMPENSATION`/`USER_CANCELLED` end the reservation `RELEASED`, `EXPIRY` ends it `EXPIRED` — so the drift audit can distinguish abandonment from compensation by reservation status.
+
+```sql
+CREATE TABLE inventory_reservations (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    item_id     VARCHAR(100) NOT NULL REFERENCES inventory (item_id),
+    booking_id  UUID         NOT NULL UNIQUE,      -- one hold per booking; makes Reserve idempotent
+    quantity    INTEGER      NOT NULL CHECK (quantity > 0),
+    status      VARCHAR(20)  NOT NULL,             -- RESERVED, CONFIRMED, RELEASED, EXPIRED
+    expires_at  TIMESTAMPTZ  NOT NULL,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_reservations_sweep ON inventory_reservations (expires_at) WHERE status = 'RESERVED'; -- leak sweep
+CREATE INDEX idx_reservations_item ON inventory_reservations (item_id, status);
+```
 
 ---
 
-### Payment Service Domain
-
-**Primary Entity**: `Payment`
+## Payment Service Schema
 
 ```sql
 CREATE TABLE payments (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    booking_id UUID NOT NULL,
-    user_id VARCHAR(100) NOT NULL,
-    amount DECIMAL(10, 2) NOT NULL CHECK (amount > 0),
-    currency VARCHAR(3) NOT NULL DEFAULT 'USD',
-    status VARCHAR(50) NOT NULL, -- PENDING, AUTHORIZED, CAPTURED, REFUNDED, FAILED
-    payment_method VARCHAR(50) NOT NULL, -- credit_card, debit_card, paypal
-    external_transaction_id VARCHAR(255), -- Gateway transaction ID
-    gateway_response TEXT, -- Full gateway response (JSON)
-    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    idempotency_key VARCHAR(100) UNIQUE,
-    version BIGINT NOT NULL DEFAULT 0
+    id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),  -- per ATTEMPT (drives gateway keys)
+    booking_id       UUID        NOT NULL,
+    user_id          VARCHAR(100) NOT NULL,
+    amount_minor     BIGINT      NOT NULL CHECK (amount_minor > 0),
+    currency         CHAR(3)     NOT NULL DEFAULT 'USD',
+    -- CREATED, AUTHORIZING, AUTHORIZED, AUTH_UNKNOWN, DECLINED, FAILED,
+    -- CAPTURING, CAPTURED, VOIDED, REFUNDED
+    status           VARCHAR(20) NOT NULL,
+    gateway_ref      VARCHAR(255),         -- gateway's transaction/intent id
+    version          BIGINT      NOT NULL DEFAULT 0,   -- CAS guard (webhook races, ADR/payment-orchestration §7)
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE UNIQUE INDEX idx_payments_booking_txn ON payments(booking_id, external_transaction_id) 
-WHERE status = 'CAPTURED';
+CREATE INDEX idx_payments_booking ON payments (booking_id, created_at DESC);
+CREATE UNIQUE INDEX uq_payments_active ON payments (booking_id)
+    WHERE status NOT IN ('DECLINED', 'FAILED', 'VOIDED', 'REFUNDED', 'CAPTURED'); -- one live attempt per booking
 
 CREATE TABLE payment_transactions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    payment_id UUID NOT NULL REFERENCES payments(id),
-    type VARCHAR(50) NOT NULL, -- AUTHORIZE, CAPTURE, REFUND, VOID
-    status VARCHAR(50) NOT NULL, -- SUCCESS, FAILED, PENDING
-    amount DECIMAL(10, 2) NOT NULL,
-    gateway_request TEXT, -- Request payload
-    gateway_response TEXT, -- Response payload
-    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    payment_id       UUID        NOT NULL REFERENCES payments (id),
+    type             VARCHAR(20) NOT NULL,  -- AUTHORIZE, CAPTURE, VOID, REFUND
+    status           VARCHAR(20) NOT NULL,  -- PENDING, SUCCESS, FAILED
+    amount_minor     BIGINT      NOT NULL,
+    currency         CHAR(3)     NOT NULL,
+    gateway_idem_key VARCHAR(100) NOT NULL, -- persisted BEFORE the gateway call (record-then-call)
+    request_payload  JSONB,                 -- field-whitelisted; never raw PAN/CVV (PCI)
+    response_payload JSONB,                 -- field-whitelisted before persist
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at     TIMESTAMPTZ,
+    UNIQUE (payment_id, type)               -- one auth / one capture / one void / one refund per attempt
+);
+CREATE UNIQUE INDEX uq_txn_idem_key ON payment_transactions (gateway_idem_key);
+
+CREATE TABLE webhook_events (
+    gateway_event_id VARCHAR(255) PRIMARY KEY,   -- delivery dedup
+    event_type       VARCHAR(100) NOT NULL,
+    payload          JSONB        NOT NULL,      -- sanitized
+    received_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    processed_at     TIMESTAMPTZ
 );
 
-CREATE INDEX idx_payment_transactions_payment_id ON payment_transactions(payment_id);
+CREATE TABLE ledger_entries (                    -- append-only double-entry (ADR-013); no UPDATE/DELETE granted
+    id           BIGSERIAL   PRIMARY KEY,
+    txn_group    UUID        NOT NULL,           -- balanced group: SUM(debit) = SUM(credit)
+    account      VARCHAR(50) NOT NULL,           -- gateway_clearing, platform_revenue, refunds_payable
+    direction    CHAR(1)     NOT NULL CHECK (direction IN ('D', 'C')),
+    amount_minor BIGINT      NOT NULL CHECK (amount_minor > 0),
+    currency     CHAR(3)     NOT NULL,
+    payment_id   UUID        NOT NULL,
+    booking_id   UUID        NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_ledger_group ON ledger_entries (txn_group);
+CREATE INDEX idx_ledger_payment ON ledger_entries (payment_id);
 ```
-
-**Relationships**:
-- `booking_id` → External reference to Booking Service (via API)
-- `external_transaction_id` → Reference to Payment Gateway (external)
 
 ---
 
-### Orchestration Service Domain
-
-**Primary Entity**: `SagaInstance`
+## Orchestration Service Schema
 
 ```sql
 CREATE TABLE saga_instances (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    saga_type VARCHAR(100) NOT NULL, -- booking_payment_saga
-    booking_id UUID NOT NULL,
-    status VARCHAR(50) NOT NULL, -- STARTED, COMPENSATING, COMPLETED, FAILED
-    current_step INTEGER NOT NULL DEFAULT 0,
-    payload JSONB NOT NULL, -- Full saga context
-    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    completed_at TIMESTAMP,
-    version BIGINT NOT NULL DEFAULT 0
+    id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    saga_type        VARCHAR(50) NOT NULL DEFAULT 'booking_payment',
+    booking_id       UUID        NOT NULL,
+    payment_id       UUID        NOT NULL,
+    -- STARTED, AUTHORIZING, CONFIRMING_INVENTORY, CONFIRMING_BOOKING, CAPTURING,
+    -- COMPLETED, AUTH_FAILED, COMPENSATING, COMPENSATED, MANUAL_REVIEW
+    status           VARCHAR(30) NOT NULL,
+    expiry_requested BOOLEAN     NOT NULL DEFAULT false,  -- expiry interlock flag
+    payload          JSONB       NOT NULL,
+    version          BIGINT      NOT NULL DEFAULT 0,      -- CAS guard: duplicate/stale replies no-op
+    next_action_at   TIMESTAMPTZ NOT NULL DEFAULT now(),  -- when the saga next expects progress; capture backoff sets this to the scheduled retry
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at     TIMESTAMPTZ
 );
-
-CREATE INDEX idx_saga_instances_status ON saga_instances(status);
-CREATE INDEX idx_saga_instances_booking_id ON saga_instances(booking_id);
+CREATE UNIQUE INDEX uq_saga_active_booking ON saga_instances (booking_id)
+    WHERE status NOT IN ('COMPLETED', 'COMPENSATED', 'AUTH_FAILED'); -- max one active saga per booking (MANUAL_REVIEW stays active: it must block new attempts)
+CREATE INDEX idx_saga_stuck ON saga_instances (next_action_at)
+    WHERE status NOT IN ('COMPLETED', 'COMPENSATED', 'AUTH_FAILED', 'MANUAL_REVIEW');
+    -- recovery sweep: overdue = next_action_at + 5 min. Scheduled capture backoff advances
+    -- next_action_at, so backoff states are never hammered by the sweep; MANUAL_REVIEW is
+    -- excluded here — it alerts via its own queue-depth ticket, not the stuck-saga pager.
 
 CREATE TABLE saga_steps (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    saga_id UUID NOT NULL REFERENCES saga_instances(id),
-    step_number INTEGER NOT NULL,
-    step_name VARCHAR(100) NOT NULL, -- reserve_inventory, authorize_payment, etc.
-    status VARCHAR(50) NOT NULL, -- PENDING, COMPLETED, FAILED, COMPENSATED
-    service_name VARCHAR(100) NOT NULL,
-    request_payload JSONB,
-    response_payload JSONB,
-    error_message TEXT,
-    retry_count INTEGER NOT NULL DEFAULT 0,
-    started_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    completed_at TIMESTAMP
+    id            UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    saga_id       UUID        NOT NULL REFERENCES saga_instances (id),
+    step_name     VARCHAR(50) NOT NULL,   -- authorize_payment, confirm_inventory, ...
+    status        VARCHAR(20) NOT NULL,   -- ISSUED, COMPLETED, FAILED, COMPENSATED
+    command_id    UUID        NOT NULL,   -- outbox event_id of the issued command
+    reply_payload JSONB,
+    retry_count   INTEGER     NOT NULL DEFAULT 0,
+    issued_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at  TIMESTAMPTZ,
+    UNIQUE (saga_id, step_name, retry_count)
 );
-
-CREATE INDEX idx_saga_steps_saga_id ON saga_steps(saga_id);
-CREATE INDEX idx_saga_steps_status ON saga_steps(status);
 ```
 
 ---
 
-## Data Flow Patterns
+## Kafka Topics and Event Schemas
 
-### Pattern 1: Write Path (Create Booking)
+| Topic | Key | Producers → Consumers | Purpose |
+|---|---|---|---|
+| `booking-events` | `bookingId` | Booking → Notification, Recon, (future: Analytics/Audit) | Lifecycle facts |
+| `payment-events` | `bookingId` | Payment → Recon, Notification | Lifecycle facts |
+| `inventory-events` | `itemId` | Inventory → Recon | Lifecycle facts |
+| `saga-commands.<service>` | `sagaId` | Orchestrator → participant | Saga steps ([ADR-005](../docs/trade-offs.md)) |
+| `saga-replies` | `sagaId` | Participants → Orchestrator | Step outcomes |
+| `notification-requests` | `userId` | Booking/Payment via events | Delivery queue |
+| `<topic>.DLT` | — | framework | Dead letters (failure-scenarios.md §3.3) |
 
-```
-┌──────┐
-│Client│
-└──┬───┘
-   │
-   │ 1. POST /bookings
-   │ { userId, itemId, quantity }
-   ▼
-┌─────────────┐
-│ API Gateway │
-└──────┬──────┘
-       │
-       │ 2. Validate JWT, Rate Limit
-       ▼
-┌──────────────┐
-│Booking Svc   │
-└──────┬───────┘
-       │
-       │ 3. Write to bookings table (PostgreSQL)
-       │    [ACID transaction, strong consistency]
-       ▼
-┌──────────────┐
-│booking_db    │ ✅ Booking record persisted
-└──────┬───────┘
-       │
-       │ 4. Trigger Saga
-       ▼
-┌──────────────┐
-│Orchestrator  │
-└──────┬───────┘
-       │
-       ├─────────────────────────────────────────┐
-       │                                         │
-       │ 5a. REST: Reserve Inventory             │ 5b. REST: Authorize Payment
-       ▼                                         ▼
-┌──────────────┐                         ┌──────────────┐
-│Inventory Svc │                         │Payment Svc   │
-└──────┬───────┘                         └──────┬───────┘
-       │                                        │
-       │ 6a. Update inventory table             │ 6b. Call Payment Gateway
-       │     [Optimistic lock]                  │     [External HTTP]
-       ▼                                        ▼
-┌──────────────┐                         ┌──────────────┐
-│inventory_db  │                         │payment_gateway│
-└──────┬───────┘                         └──────┬───────┘
-       │                                        │
-       │ 7a. Return: SUCCESS                    │ 7b. Return: AUTHORIZED
-       ▼                                        ▼
-┌──────────────┐                         ┌──────────────┐
-│Orchestrator  │◄────────────────────────┤Payment Svc   │
-└──────┬───────┘                         └──────────────┘
-       │
-       │ 8. All steps complete
-       ▼
-┌──────────────┐
-│Booking Svc   │
-└──────┬───────┘
-       │
-       │ 9. Update booking status = CONFIRMED
-       │    [ACID transaction]
-       ▼
-┌──────────────┐
-│booking_db    │ ✅ Booking confirmed
-└──────┬───────┘
-       │
-       │ 10. Publish Kafka Event
-       ▼
-┌──────────────┐
-│ Kafka Topic  │
-│booking-events│
-└──────┬───────┘
-       │
-       │ 11. Async consumption
-       ▼
-┌──────────────┐
-│Notification  │
-└──────┬───────┘
-       │
-       │ 12. Send Email
-       ▼
-┌──────────────┐
-│SendGrid/SMTP │
-└──────────────┘
-```
+12 partitions each, RF 3, `min.insync.replicas=2`, 7-day retention. **Ordering guarantee is per partition key only**; consumers must never assume cross-topic ordering — correctness comes from CAS state guards, not delivery order.
 
-**Data Consistency**:
-- **Step 3**: Strong consistency (PostgreSQL ACID)
-- **Step 6a, 6b**: Strong consistency within each service
-- **Step 10-12**: Eventual consistency (async event)
-
-**Timing**:
-- Steps 1-9: **Synchronous** (~3-5 seconds)
-- Steps 10-12: **Asynchronous** (~1-3 seconds additional)
-
----
-
-### Pattern 2: Read Path (Query Booking)
-
-```
-┌──────┐
-│Client│
-└──┬───┘
-   │
-   │ 1. GET /bookings/{id}
-   ▼
-┌─────────────┐
-│ API Gateway │
-└──────┬──────┘
-       │
-       │ 2. Route to Booking Service
-       ▼
-┌──────────────┐
-│Booking Svc   │
-└──────┬───────┘
-       │
-       │ 3. Query booking (PostgreSQL)
-       ▼
-┌──────────────┐
-│booking_db    │ ✅ Read from primary or replica
-└──────┬───────┘
-       │
-       │ 4. Return booking data
-       ▼
-┌──────────────┐
-│Booking Svc   │
-└──────┬───────┘
-       │
-       │ 5. Enrich with inventory details (optional)
-       │    [REST call to Inventory Service]
-       ▼
-┌──────────────┐
-│Inventory Svc │
-└──────┬───────┘
-       │
-       │ 6. Check Redis cache
-       ▼
-┌──────────────┐
-│Redis Cache   │
-└──────┬───────┘
-       │
-       ├─────────────┬──────────────┐
-       │             │              │
-       ▼             ▼              ▼
-     HIT           MISS          Query DB
-  Return data   Query DB       Update cache
-  (~5ms)        (~20ms)        Return data
-       │             │              │
-       └─────────────┴──────────────┘
-       │
-       │ 7. Return inventory data
-       ▼
-┌──────────────┐
-│Booking Svc   │
-└──────┬───────┘
-       │
-       │ 8. Combine data
-       │    { booking: {...}, inventory: {...} }
-       ▼
-┌──────┐
-│Client│ ✅ Response with enriched data
-└──────┘
-```
-
-**Performance Optimization**:
-- **Database Read Replicas**: Offload read queries (eventual consistency acceptable)
-- **Redis Cache**: 80% cache hit rate for hot inventory
-- **Response Caching**: Cache entire response at API Gateway (1-minute TTL)
-
----
-
-### Pattern 3: Event-Driven Data Propagation
-
-```
-┌──────────────────────────────────────────────────────────┐
-│              Event Producers                             │
-├──────────────────────────────────────────────────────────┤
-│                                                          │
-│  Booking Service    Payment Service    Inventory Service │
-│        │                  │                    │         │
-│        │ BookingCreated   │ PaymentCaptured    │ InvReserved
-│        │                  │                    │         │
-│        └──────────────────┴────────────────────┘         │
-│                           │                              │
-│                           ▼                              │
-│                  ┌────────────────┐                      │
-│                  │  Kafka Broker  │                      │
-│                  │                │                      │
-│                  │ • booking-events (12 partitions)      │
-│                  │ • payment-events (12 partitions)      │
-│                  │ • inventory-events (12 partitions)    │
-│                  │                │                      │
-│                  │ Retention: 7 days                     │
-│                  │ Replication: 3x                       │
-│                  └────────┬───────┘                      │
-│                           │                              │
-│         ┌─────────────────┼─────────────────┐            │
-│         │                 │                 │            │
-│         ▼                 ▼                 ▼            │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐       │
-│  │Notification │  │ Analytics   │  │ Audit Log   │       │
-│  │  Service    │  │  Service    │  │  Service    │       │
-│  │             │  │             │  │             │       │
-│  │ • Send Email│  │ • Revenue   │  │ • Compliance│       │
-│  │ • Send SMS  │  │ • Reporting │  │ • Forensics │       │
-│  └─────────────┘  └─────────────┘  └─────────────┘       │
-│                                                          │
-└──────────────────────────────────────────────────────────┘
-```
-
-**Event Schema Example** (Avro):
+Event schema example (Avro, Schema Registry compatibility mode **BACKWARD**; money as integer minor units — ADR-012):
 
 ```json
 {
   "namespace": "com.booking.events",
   "type": "record",
-  "name": "BookingCreated",
+  "name": "BookingConfirmed",
   "fields": [
-    {"name": "eventId", "type": "string"},
-    {"name": "bookingId", "type": "string"},
-    {"name": "userId", "type": "string"},
-    {"name": "itemId", "type": "string"},
-    {"name": "quantity", "type": "int"},
-    {"name": "totalAmount", "type": "double"},
-    {"name": "status", "type": "string"},
-    {"name": "timestamp", "type": "long"}
+    {"name": "eventId",     "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "bookingId",   "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "userId",      "type": "string"},
+    {"name": "itemId",      "type": "string"},
+    {"name": "quantity",    "type": "int"},
+    {"name": "amountMinor", "type": "long"},
+    {"name": "currency",    "type": "string"},
+    {"name": "occurredAt",  "type": {"type": "long", "logicalType": "timestamp-millis"}}
   ]
 }
 ```
 
-**Event Ordering Guarantee**:
-- **Partition Key**: `bookingId` → All events for same booking go to same partition
-- **Within Partition**: Strict ordering (event A before event B)
-- **Across Partitions**: No ordering guarantee
+---
+
+## Write Path (Create Booking → Confirmed)
+
+```mermaid
+flowchart TD
+    C[Client] -->|"1. POST /bookings (Idempotency-Key)"| G[Spring Cloud Gateway]
+    G -->|2. JWT, rate limit, admission control| B[Booking Service]
+    B -->|"3. idempotency gate: INSERT ... ON CONFLICT"| BD[(booking_db)]
+    B -->|"4. REST: reserve (conditional UPDATE)"| I[Inventory Service]
+    I --> ID[(inventory_db)]
+    B -->|"5. tx: booking PENDING_PAYMENT + outbox BookingCreated"| BD
+    B -->|"6. 201 + expires_at"| C
+    C -->|"7. POST /bookings/id/payment"| B
+    B -->|"8. tx: attempt record + outbox StartPaymentSaga → 202"| BD
+    BD -.->|outbox relay| K[[Kafka saga-commands / events]]
+    K --> O[Orchestration Service]
+    O <-->|commands / replies via outbox| K
+    K --> P[Payment Service] --> GW[Payment Gateway]
+    K --> I
+    K --> N[Notification Service]
+    C -->|"9. GET /bookings/id (poll, Retry-After)"| B
+```
+
+Transaction boundaries, stated (the `@Transactional`-with-RPC pitfall, addressed): step 4 is a synchronous REST call made **outside** any booking-DB transaction (2 s timeout); steps 3, 5, 8 are separate local ACID transactions, each committing its outbox rows atomically with state.
+
+Two guards close the residual races on this path:
+
+- **Crash mid-hold (between 4 and 5)**: the client's retry finds the idempotency row `IN_PROGRESS` past its 60 s lease and **takes over with the same pre-assigned `bookingId`** — the reserve replays as a no-op (`UNIQUE(booking_id)` on reservations) and the booking insert completes; exactly one booking exists. If no retry ever comes, the reservation sweep heals the orphaned hold at `expires_at` (bounded 10 min, costs an unsold unit temporarily, never an oversell).
+- **Payment-initiation acceptance is a CAS on the booking row** (step 8): `UPDATE bookings SET payment_attempts = payment_attempts + 1, payment_id = :new, payment_in_flight = true WHERE id = :id AND status = 'PENDING_PAYMENT' AND expires_at > now() AND payment_attempts < 3 AND payment_in_flight = false AND payment_id IS DISTINCT FROM :new`, in the **same transaction** as the attempt record and the `StartPaymentSaga` outbox row. Zero rows ⇒ classify (law above): `payment_id = :new` already ⇒ this acceptance already committed (a lease-takeover or slow-original replay) — return the stored `202`, no second outbox row; `payment_in_flight` ⇒ `409 PAYMENT_IN_PROGRESS` (a live attempt exists — also blocks burning attempts with fresh keys while one resolves); otherwise `409 INVALID_STATE`. Because `ConfirmBooking`, outcome recording, cancel, and expiry all CAS the same row, no interleaving of initiation with a concurrent confirm, cancel, or expiry can produce a second live charge — the row lock serializes them, and the `IS DISTINCT FROM` clause is the fencing that makes lease takeover exactly-once for this endpoint too.
+- **User cancel is gated by the same flag**: `UPDATE bookings SET status = 'CANCELLED' WHERE id = :id AND status = 'PENDING_PAYMENT' AND payment_in_flight = false` — a cancel can never land between the saga's pivot and `ConfirmBooking` (that whole window has `payment_in_flight = true`), which is what keeps post-pivot sagas un-strandable. In-flight ⇒ `409 PAYMENT_IN_PROGRESS`: wait for the outcome, then cancel. The flag clears when the attempt's outcome is recorded (`RecordPaymentOutcome`) or the booking reaches a terminal state.
+
+## Read Paths
+
+Defined once in [capacity-and-slo.md §5](../docs/capacity-and-slo.md): cache-advisory inventory reads (reserve decisions are always the database's), Redis status projection for polling, **read-your-writes = a user's own bookings read from the primary** (routing rule — the sole RYW mechanism), replicas for history/admin.
 
 ---
 
 ## Consistency Models
 
-### Strong Consistency (Within Service Boundary)
+| Scope | Model | Mechanism |
+|---|---|---|
+| Within any service | Strong (ACID) | Single Postgres transaction |
+| Booking ↔ Inventory ↔ Payment | Saga-bounded eventual (target ≤ 5 s after payment outcome) | Orchestrated saga, outbox, CAS guards |
+| User reading own writes | Read-your-writes | Primary routing (above) |
+| Cross-topic event observation | No ordering guarantee | Consumers converge via state guards + gateway status re-query |
+| Notification, analytics | Eventual (seconds) | At-least-once + `processed_events` dedup |
 
-**Where**: Single database transactions (PostgreSQL ACID)
+"Exactly-once" in these documents always means **effectively-once**: at-least-once delivery with idempotent, deduplicated application — stated here once so no other document overclaims.
 
-**Example**:
-```java
-@Transactional
-public Booking createBooking(BookingRequest request) {
-    // All operations in single transaction
-    Booking booking = new Booking(request);
-    bookingRepository.save(booking); // Write to bookings table
-    
-    BookingHistory history = new BookingHistory(booking);
-    historyRepository.save(history); // Write to booking_history table
-    
-    // Both writes commit atomically
-    return booking;
-}
-```
+## Reconciliation
 
-**Guarantee**: Either both writes succeed or both rollback. No intermediate state visible.
-
----
-
-### Eventual Consistency (Across Service Boundaries)
-
-**Where**: Cross-service data via Kafka events
-
-**Example**:
-```
-Time T0: Booking confirmed (booking_db updated)
-Time T1: Event published to Kafka (~10ms later)
-Time T2: Notification service consumes event (~50ms later)
-Time T3: Email sent to user (~2s later)
-
-Total Lag: ~2 seconds (eventual consistency window)
-```
-
-**Guarantee**: Data will eventually be consistent across services, but not immediately.
-
----
-
-### Read-Your-Writes Consistency
-
-**Where**: User queries their own recent bookings
-
-**Implementation**:
-- **Write to Primary**: All writes go to primary database
-- **Read from Primary**: Recent queries (<5 seconds) also read from primary
-- **Read from Replica**: Older queries (>5 seconds) can use read replicas
-
-```java
-public Booking getBooking(String bookingId, String userId) {
-    Booking booking = bookingRepository.findById(bookingId);
-    
-    // Check if booking was just created (< 5 seconds ago)
-    if (Duration.between(booking.getCreatedAt(), Instant.now()).getSeconds() < 5) {
-        // Force read from primary to ensure consistency
-        return bookingRepository.findByIdFromPrimary(bookingId);
-    }
-    
-    // Older booking, safe to read from replica
-    return booking;
-}
-```
-
----
-
-## Data Caching Strategy
-
-### Cache Hierarchy
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    L1: Application Cache                │
-│                    (Caffeine, 1-minute TTL)             │
-│                    Hot Data: Top 100 items              │
-│                    Size: 100 MB per instance            │
-└─────────────────────────────────────────────────────────┘
-                           │
-                           ▼ (Cache Miss)
-┌─────────────────────────────────────────────────────────┐
-│                    L2: Distributed Cache                │
-│                    (Redis Cluster)                      │
-│                    Hot Data: Top 10k items              │
-│                    TTL: 5 minutes                       │
-│                    Size: 10 GB total                    │
-└─────────────────────────────────────────────────────────┘
-                           │
-                           ▼ (Cache Miss)
-┌─────────────────────────────────────────────────────────┐
-│                    L3: Database Read Replica            │
-│                    (PostgreSQL Replica)                 │
-│                    Replication Lag: < 1 second          │
-└─────────────────────────────────────────────────────────┘
-                           │
-                           ▼ (Replica Lag Too High)
-┌─────────────────────────────────────────────────────────┐
-│                    L4: Database Primary                 │
-│                    (PostgreSQL Primary)                 │
-│                    Source of Truth                      │
-└─────────────────────────────────────────────────────────┘
-```
-
----
-
-### Cache Invalidation Strategies
-
-#### Write-Through Cache (Inventory)
-
-```java
-public void updateInventory(String itemId, int quantityChange) {
-    // 1. Update database
-    Inventory inventory = inventoryRepository.findById(itemId);
-    inventory.updateQuantity(quantityChange);
-    inventoryRepository.save(inventory);
-    
-    // 2. Update cache immediately
-    redisTemplate.opsForValue().set(
-        "inventory:" + itemId,
-        serialize(inventory),
-        Duration.ofMinutes(5)
-    );
-    
-    // 3. Invalidate L1 cache on all instances via pub/sub
-    redisPubSub.publish("cache-invalidate", "inventory:" + itemId);
-}
-```
-
-#### Time-Based Expiration (Bookings)
-
-```java
-public Booking getBooking(String bookingId) {
-    // Check cache
-    String cached = redisTemplate.opsForValue().get("booking:" + bookingId);
-    if (cached != null) {
-        return deserialize(cached);
-    }
-    
-    // Cache miss, query database
-    Booking booking = bookingRepository.findById(bookingId);
-    
-    // Cache with TTL
-    redisTemplate.opsForValue().set(
-        "booking:" + bookingId,
-        serialize(booking),
-        Duration.ofMinutes(10) // Auto-expire after 10 minutes
-    );
-    
-    return booking;
-}
-```
-
----
-
-## Data Reconciliation
-
-### Nightly Reconciliation Job
-
-**Purpose**: Detect and fix data inconsistencies across services
-
-```sql
--- Example: Find bookings with mismatched payment status
-WITH booking_status AS (
-    SELECT id, status, payment_id
-    FROM bookings
-    WHERE status = 'CONFIRMED'
-),
-payment_status AS (
-    SELECT id, status
-    FROM payments
-    WHERE status != 'CAPTURED'
-)
-SELECT b.id AS booking_id, b.status AS booking_status, p.status AS payment_status
-FROM booking_status b
-JOIN payment_status p ON b.payment_id = p.id;
-
--- Result: Bookings marked CONFIRMED but payment not CAPTURED
--- Action: Manual review or automated compensation
-```
-
-**Reconciliation Frequency**:
-- **Real-time**: Circuit breaker monitors (immediate)
-- **Hourly**: Orphaned payment detection (< 1 hour old)
-- **Daily**: Full data consistency audit (all records)
-- **Weekly**: Historical data integrity checks (archive consistency)
-
----
-
-## Data Volume Projections
-
-### Year 1 (100M Bookings)
-
-| Entity | Records | Size per Record | Total Size |
-|--------|---------|-----------------|------------|
-| Bookings | 100M | 500 bytes | 50 GB |
-| Booking History | 300M | 300 bytes | 90 GB |
-| Inventory | 100K | 1 KB | 100 MB |
-| Inventory Reservations | 200M | 200 bytes | 40 GB |
-| Payments | 100M | 600 bytes | 60 GB |
-| Payment Transactions | 300M | 400 bytes | 120 GB |
-| Saga Instances | 100M | 1 KB | 100 GB |
-| Saga Steps | 500M | 500 bytes | 250 GB |
-| **Total** | **~1.3B records** | | **~710 GB** |
-
-### Year 3 (500M Bookings)
-
-| Entity | Records | Total Size |
-|--------|---------|------------|
-| Bookings | 500M | 250 GB |
-| Booking History | 1.5B | 450 GB |
-| Inventory | 500K | 500 MB |
-| Inventory Reservations | 1B | 200 GB |
-| Payments | 500M | 300 GB |
-| Payment Transactions | 1.5B | 600 GB |
-| Saga Instances | 500M | 500 GB |
-| Saga Steps | 2.5B | 1.25 TB |
-| **Total** | **~6.5B records** | **~3.5 TB** |
-
-**Scaling Strategy**:
-- **Year 1-2**: Vertical scaling + read replicas
-- **Year 3+**: Horizontal sharding by `user_id` hash
-
----
-
-## Data Lineage and Audit Trail
-
-### Event Sourcing for Audit
-
-All state changes captured as events:
-
-```
-Booking Lifecycle:
-1. BookingCreatedEvent (T0)
-2. InventoryReservedEvent (T0 + 50ms)
-3. PaymentAuthorizedEvent (T0 + 2s)
-4. BookingConfirmedEvent (T0 + 3s)
-5. PaymentCapturedEvent (T0 + 5s)
-6. BookingCompletedEvent (T0 + 7 days)
-
-All events stored in Kafka (7-day retention) + Archived to S3 (7-year retention)
-```
-
-**Compliance**: PCI-DSS, SOX, GDPR audit requirements
-
----
-
-## Related Documents
-
-- [High-Level Architecture](../high-level/) - System structure
-- [Sequence Diagrams](../sequence-diagrams/) - Interaction flows
-- [Trade-offs](../../docs/trade-offs.md) - Data consistency trade-offs
-- [Problem Statement](../../docs/problem-statement.md) - Data requirements
+Designed in [payment-orchestration.md §8](payment-orchestration.md): event-fed reconciliation store (no cross-database SQL — the former `bookings ⋈ payments` query was physically impossible under database-per-service and has been removed), hourly orphan sweeps, daily provider settlement three-way match, append-only ledger.

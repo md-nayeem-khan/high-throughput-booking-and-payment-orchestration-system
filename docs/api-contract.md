@@ -1,0 +1,118 @@
+# API Contract
+
+## Conventions
+
+- Base path `/api/v1`. **Versioning policy**: URI-versioned; a breaking change mints `/api/v2` and runs alongside `/v1` for a deprecation window (≥ 6 months) announced via `Deprecation` + `Sunset` headers. Additive changes (new optional fields) do not bump the version; clients must ignore unknown fields.
+- JSON request/response, UTF-8. Money is always `{"amountMinor": <long>, "currency": "USD"}` — integer minor units ([ADR-012](trade-offs.md)); no decimals on the wire.
+- AuthN: `Authorization: Bearer <JWT>` validated at the gateway; `userId` derives from the token, never from the body.
+- All mutating endpoints **require** `Idempotency-Key` (128-bit CSPRNG value); the gateway rejects its absence with `400 IDEMPOTENCY_KEY_REQUIRED`.
+- Correlation: clients may send `X-Request-Id`; it is propagated into traces and echoed back.
+
+## Error Model (RFC 7807)
+
+All non-2xx responses are `application/problem+json`:
+
+```json
+{
+  "type": "https://api.example.com/errors/sold-out",
+  "title": "Insufficient inventory",
+  "status": 409,
+  "code": "SOLD_OUT",
+  "detail": "Requested 2 units of item hotel-std-501; 0 available.",
+  "instance": "/api/v1/bookings",
+  "requestId": "r-7f3a…",
+  "retryable": false
+}
+```
+
+`code` is the machine-stable contract (the `title`/`detail` text is not). Core codes:
+
+| Code | Status | Retryable | Meaning / client action |
+|---|---|---|---|
+| `VALIDATION_FAILED` | 400 | no | Fix the request |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | no | Add the header |
+| `UNAUTHENTICATED` / `FORBIDDEN` | 401 / 403 | no | Re-auth / insufficient role |
+| `NOT_FOUND` | 404 | no | Unknown resource (or not yours) |
+| `SOLD_OUT` | 409 | no | Item exhausted; stop retrying this item |
+| `INVALID_STATE` | 409 | no | e.g., paying an `EXPIRED` booking; re-fetch the booking |
+| `REQUEST_IN_PROGRESS` | 409 | **yes, after `Retry-After`** | Same `Idempotency-Key` still executing (see below) |
+| `PAYMENT_IN_PROGRESS` | 409 | no (poll status instead) | A payment attempt for this booking is live (`payment_in_flight`); wait for its outcome, then retry or cancel |
+| `HOLD_LIMIT_EXCEEDED` | 409 | no | Per-user hold cap (3 active / 1 per item) reached |
+| `IDEMPOTENCY_KEY_MISMATCH` | 422 | no | Key reused with a different body — client bug |
+| `PAYMENT_DECLINED` | 422 | no (retry with new key/card) | Surfaced via booking status, see below |
+| `RATE_LIMITED` | 429 | yes, after `Retry-After` | Includes `RateLimit-Remaining`, `RateLimit-Reset` |
+| `SERVICE_UNAVAILABLE` | 503 | yes, after `Retry-After` | Degradation ladder ([failure-scenarios.md §7](failure-scenarios.md)) |
+
+## Idempotency Semantics ([ADR-009](trade-offs.md))
+
+- Scope: per user, per service. Validity: 7 days (afterwards the key is forgotten and the request would execute anew — clients must not reuse keys across logical operations, ever).
+- First request: executes; response stored verbatim.
+- Duplicate while original executes: `409 REQUEST_IN_PROGRESS` + `Retry-After: 2` — the client keeps the *same* key and retries; it will receive the stored response.
+- **Crashed original**: if the in-progress request died, its 60 s lease expires and the next retry with the same key **takes over and completes the operation** (same pre-assigned resource id — still exactly one booking/payment; [ADR-009](trade-offs.md)). Clients therefore just keep retrying per the guidance below; they never get stuck on a dead request.
+- Duplicate after completion: identical stored response (status + body), flagged `Idempotent-Replay: true`.
+- Same key, different request hash: `422 IDEMPOTENCY_KEY_MISMATCH`.
+
+## Endpoints
+
+### `POST /api/v1/bookings` — create hold
+
+Request: `{ "itemId": "...", "quantity": 2 }` · Success `201`:
+
+```json
+{
+  "bookingId": "b-…", "status": "PENDING_PAYMENT",
+  "itemId": "…", "quantity": 2,
+  "amount": {"amountMinor": 25800, "currency": "USD"},
+  "expiresAt": "2026-08-03T12:10:00Z",
+  "paymentAttemptsRemaining": 3,
+  "links": { "payment": "/api/v1/bookings/b-…/payment", "self": "/api/v1/bookings/b-…" }
+}
+```
+
+Errors: `SOLD_OUT` 409, `HOLD_LIMIT_EXCEEDED` 409, `VALIDATION_FAILED` 400, `RATE_LIMITED` 429 (flash-sale admission also returns 429 with jittered `Retry-After` 1–3 s). SLO: P99 < 300 ms.
+
+### `POST /api/v1/bookings/{id}/payment` — initiate payment attempt
+
+Request: `{ "paymentToken": "tok_…" }` (one-time gateway token; client-side tokenization — no card data). Success `202`:
+
+```json
+{ "bookingId": "b-…", "paymentStatus": "PROCESSING",
+  "links": { "status": "/api/v1/bookings/b-…" }, "pollAfterSeconds": 2 }
+```
+
+Errors: `INVALID_STATE` 409 (expired/cancelled/already confirmed/attempts exhausted), `PAYMENT_IN_PROGRESS` 409 (an attempt is already live — a second submission with a *fresh* key while attempt #1 resolves is rejected here, so double-submits can never burn phantom attempts or trigger early expiry), `VALIDATION_FAILED` 400, `REQUEST_IN_PROGRESS` 409. Acceptance is atomic: a CAS on the booking row (`status = PENDING_PAYMENT`, not expired, attempts < 3, **no attempt in flight**) in the same transaction that enqueues the saga — a concurrent confirm, cancel, or expiry always yields a clean `409`, never a second live charge ([data-flow.md](../architecture/data-flow.md#write-path-create-booking--confirmed)). A new attempt after a decline requires a **new** `Idempotency-Key` (it is a new logical operation). SLO: P99 < 150 ms.
+
+### `GET /api/v1/bookings/{id}` — status (the polling target)
+
+`200` with the booking, current `paymentStatus` (`NONE | PROCESSING | DECLINED | CONFIRMED`), `paymentAttemptsRemaining`, `expiresAt`, and `ETag` (the booking `version`). Responses during `PROCESSING` include `Retry-After` (2 s normally; may rise to 5 s under load — clients must honor it). Declines surface here as data (`paymentStatus: DECLINED`, `declineReason`), not as HTTP errors — the `202` was already accepted. Reads are served from the status projection / primary per [capacity-and-slo.md §5](capacity-and-slo.md).
+
+### `GET /api/v1/bookings?cursor=…&limit=50` — history (cursor pagination)
+
+Cursor-based (opaque cursor = encoded `(created_at, id)`; stable under inserts, backed by `idx_bookings_user_created`). Response: `{ "items": […], "nextCursor": "…" }`; `limit` ≤ 100. Offset pagination is deliberately not offered.
+
+### `POST /api/v1/bookings/{id}/cancel` — cancel a pending booking
+
+Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases the hold; `200` with the cancelled booking). A live attempt ⇒ `409 PAYMENT_IN_PROGRESS` — wait for the outcome, then cancel; this gate is what makes it impossible for a cancel to land inside the saga's pivot-to-confirm window ([data-flow.md](../architecture/data-flow.md#write-path-create-booking--confirmed)). Other concurrency: the server CAS-guards on state — if payment already confirmed the booking, returns `409 INVALID_STATE` with the current representation; clients wanting stricter control may send `If-Match: <ETag>` and receive `412` on version mismatch. Cancelling a `CONFIRMED` booking: `409` (admin-manual workflow; out of scope — problem-statement.md).
+
+### `GET /api/v1/inventory/{itemId}` — availability (advisory)
+
+`200 { "itemId": …, "available": 412, "price": {…}, "eventDate": … }`, cache-served (≤ 5 s staleness). Documented contract: **advisory only** — availability shown ≠ availability guaranteed; the hold is the only guarantee. SLO: P99 < 50 ms.
+
+### `POST /api/v1/payment-webhooks` — gateway webhooks (not a user API)
+
+HMAC-authenticated ([payment-orchestration.md §7](../architecture/payment-orchestration.md)); JWT-exempt; separate rate-limit class; always `2xx` on accepted-and-deduped, `400` on signature failure, `5xx` only when persistence fails (gateway will redeliver).
+
+### Admin (RBAC `ADMIN`/`SUPPORT`, summarized)
+
+`PUT /api/v1/admin/inventory/{itemId}/capacity` (optimistic-locked), `GET /api/v1/admin/sagas/{id}` + `POST /api/v1/admin/sagas/{id}/retry|compensate` (stuck-saga tooling, [failure-scenarios.md §5.3](failure-scenarios.md)), reconciliation break queue endpoints.
+
+## Rate Limiting
+
+Per user 100 req/min; per IP 10 k/min; per-item flash-sale admission (capacity doc §2). `429` responses carry `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`. Enforcement at the gateway ([ADR-011](trade-offs.md)); fail-open semantics per [failure-scenarios.md §4.3](failure-scenarios.md).
+
+## Client Retry Guidance (normative)
+
+- `5xx`/`429`/network error on a mutating call → retry with the **same** `Idempotency-Key`, exponential backoff + jitter (1 s, 2 s, 4 s… cap 30 s), max 5 attempts.
+- `409 REQUEST_IN_PROGRESS` → same key, after `Retry-After`.
+- `4xx` (other) → do not retry unchanged.
+- Polling → honor `Retry-After`; stop on terminal states (`CONFIRMED`, `EXPIRED`, `CANCELLED`) or `expiresAt` passing.

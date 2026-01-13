@@ -2,483 +2,170 @@
 
 ## Overview
 
-This document describes the high-level architecture of the High-Throughput Booking and Payment Orchestration System, including service boundaries, communication patterns, data flow, and infrastructure components.
+Service topology, responsibilities, and communication patterns. Decisions are recorded as ADRs in [trade-offs.md](../docs/trade-offs.md); all numbers (traffic, pods, pools, storage, SLOs) are authoritative in [capacity-and-slo.md](../docs/capacity-and-slo.md).
 
 ---
 
-## System Architecture Diagram
+## System Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                            Client Layer                                 │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐                 │
-│  │ Web App  │  │ Mobile   │  │ Partner  │  │  Admin   │                 │
-│  │ (React)  │  │   App    │  │   API    │  │  Portal  │                 │
-│  └────┬─────┘  └────┬─────┘  └────┬─────┘  └────┬─────┘                 │
-└───────┼─────────────┼─────────────┼─────────────┼───────────────────────┘
-        │             │             │             │
-        └─────────────┴─────────────┴─────────────┘
-                         │
-        ┌────────────────▼────────────────┐
-        │  API Gateway (Kong)             │
-        │  • Authentication (JWT)         │
-        │  • Rate Limiting                │
-        │  • Request Routing              │
-        │  • Load Balancing               │
-        └────────────┬────────────────────┘
-                     │
-        ┌────────────┴────────────────────────────────────┐
-        │                                                 │
-        │           Microservices Layer                   │
-        │                                                 │
-        │  ┌──────────────────┐    ┌──────────────────┐   │
-        │  │ Booking Service  │    │ Payment Service  │   │
-        │  │ • Create Booking │    │ • Process Payment│   │
-        │  │ • Update Status  │    │ • Handle Refunds │   │
-        │  │ • Query Bookings │    │ • Reconciliation │   │
-        │  │                  │    │                  │   │
-        │  │  ┌──────────┐    │    │  ┌──────────┐    │   │
-        │  │  │PostgreSQL│    │    │  │PostgreSQL│    │   │
-        │  │  │ (Booking)│    │    │  │ (Payment)│    │   │
-        │  │  └──────────┘    │    │  └──────────┘    │   │
-        │  └────────┬─────────┘    └──────── ┬────────┘   │
-        │           │                        │            │
-        │  ┌────────▼─────────────────┬──────▼───────── ┐ │
-        │  │  Orchestration Service   │                 │ │
-        │  │  • Saga Coordination     │                 │ │
-        │  │  • Compensation Logic    │                 │ │
-        │  │  • State Management      │                 │ │
-        │  │                          │                 │ │
-        │  │  ┌──────────┐            │                 │ │
-        │  │  │PostgreSQL│            │                 │ │
-        │  │  │  (Saga)  │            │                 │ │
-        │  │  └──────────┘            │                 │ │
-        │  └──────────────────────────┴─────────────────┘ │
-        │           │                       │             │
-        │  ┌────────▼──────────┐    ┌───────▼──────────┐  │
-        │  │ Inventory Service │    │ Notification Svc │  │
-        │  │ • Check Available │    │ • Send Email     │  │
-        │  │ • Reserve/Release │    │ • Send SMS       │  │
-        │  │ • Update Capacity │    │ • Push Notify    │  │
-        │  │                   │    │                  │  │
-        │  │  ┌──────────┐     │    │  ┌──────────┐    │  │
-        │  │  │PostgreSQL│     │    │  │PostgreSQL│    │  │
-        │  │  │(Inventory)     │    │  │  (Notif) │    │  │
-        │  │  └──────────┘     │    │  └──────────┘    │  │
-        │  └───────────────────┘    └──────────────────┘  │
-        │                                                 │
-        └─────────────────────────────────────────────────┘
-                     │
-        ┌────────────▼────────────────┐
-        │   Event Streaming Layer     │
-        │  ┌──────────────────────┐   │
-        │  │   Apache Kafka       │   │
-        │  │ • booking-events     │   │
-        │  │ • payment-events     │   │
-        │  │ • inventory-events   │   │
-        │  │ • notification-queue │   │
-        │  └──────────────────────┘   │
-        └─────────────────────────────┘
-                     │
-        ┌────────────▼────────────────┐
-        │    Infrastructure Layer     │
-        │  ┌────────┐  ┌──────────┐   │
-        │  │ Redis  │  │ External │   │
-        │  │ Cache  │  │ Payment  │   │
-        │  │ & Lock │  │ Gateway  │   │
-        │  └────────┘  └──────────┘   │
-        └─────────────────────────────┘
-                     │
-        ┌────────────▼────────────────┐
-        │   Observability Stack       │
-        │  ┌──────────┐ ┌──────────┐  │
-        │  │Prometheus│ │ Grafana  │  │
-        │  └──────────┘ └──────────┘  │
-        │  ┌──────────┐ ┌──────────┐  │
-        │  │   ELK    │ │OpenTelem.│  │
-        │  │  Stack   │ │  Jaeger  │  │
-        │  └──────────┘ └──────────┘  │
-        └─────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph Clients
+        W[Web App] --- M[Mobile App] --- PA[Partner API] --- AD[Admin Portal]
+    end
+
+    Clients --> G["Spring Cloud Gateway (ADR-011)\nJWT · RBAC · rate limits · flash-sale admission\nIdempotency-Key presence check"]
+
+    subgraph Services
+        B["Booking Service\nholds · lifecycle · expiry sweep (ShedLock)\nidempotency gate · status reads"]
+        I["Inventory Service\nconditional-UPDATE reserve/confirm/release (ADR-004)\nadmin capacity (optimistic lock)"]
+        P["Payment Service\ngateway adapter (record-then-call, budget limiter 90/s)\nwebhook ingestion (HMAC) · ledger"]
+        O["Orchestration Service\nsaga executor on ALL pods (ADR-005)\nrecovery/expiry interlock · reconciliation module"]
+        N["Notification Service\nemail/SMS · event-driven only (never a saga step)"]
+    end
+
+    G --> B
+    G -->|browse| I
+    B -->|"REST reserve (query-class, 2 s)"| I
+
+    subgraph Kafka["Kafka (KRaft, RF3, acks=all)"]
+        T1[booking-events / payment-events / inventory-events]
+        T2[saga-commands.* / saga-replies]
+        T3[notification-requests · *.DLT]
+    end
+
+    B <-->|outbox relay| Kafka
+    I <-->|outbox relay| Kafka
+    P <-->|outbox relay| Kafka
+    O <-->|outbox relay| Kafka
+    Kafka --> N
+
+    B --- BD[("booking_db\nsync standby · PgBouncer")]
+    I --- ID[("inventory_db\nPgBouncer")]
+    P --- PD[("payment_db + ledger\nsync standby · PgBouncer")]
+    O --- OD[("saga_db + recon store\nPgBouncer")]
+    N --- ND[("notification_db")]
+
+    P <-->|"authorize/capture/void/refund + status"| X["External Payment Gateway"]
+    X -->|"webhooks (HMAC, via gateway route)"| P
+
+    R[("Redis\ncaches · status projection · rate limits\nnever source of truth (ADR-009)")]
+    B -.-> R
+    I -.-> R
+    G -.-> R
+
+    FUT["(future consumers: Analytics, Audit)"]
+    Kafka -.-> FUT
 ```
 
 ---
 
 ## Service Responsibilities
 
-### 1. API Gateway (Kong/Spring Cloud Gateway)
+### Spring Cloud Gateway ([ADR-011](../docs/trade-offs.md))
 
-**Purpose**: Single entry point for all external requests
+Single entry point: JWT validation (JWKS cached — IdP outage doesn't block API calls), RBAC by claims, rate limiting (per-user/per-IP, Redis token bucket, fail-open with alert), **per-item flash-sale admission control** (capacity doc §2), `Idempotency-Key` presence enforcement, routing. Stateless; 5–10 pods.
 
-**Responsibilities**:
-- **Authentication**: Validate JWT tokens
-- **Authorization**: Enforce RBAC policies
-- **Rate Limiting**: 100 req/min per user, 10k req/min per IP
-- **Request Routing**: Route to appropriate microservice
-- **Load Balancing**: Distribute requests across service instances
-- **Protocol Translation**: HTTP → gRPC if needed
+### Booking Service
 
-**Technology**: Kong or Spring Cloud Gateway  
-**Scaling**: Horizontal (5-20 instances based on traffic)  
-**Database**: None (stateless)
+- **Hold path** (`POST /bookings`): idempotency gate → REST reserve call to Inventory (outside any DB transaction — [transaction boundaries](data-flow.md#write-path-create-booking--confirmed)) → booking `PENDING_PAYMENT` + outbox, all local ACID.
+- Payment initiation (`202` + `StartPaymentSaga` via outbox), status reads (Redis projection / primary), history (cursor pagination), cancel (CAS-guarded).
+- **Expiry sweep** (ShedLock, 30 s): emits `ExpireBookingRequested` — never touches inventory directly ([interlock](payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock)).
+- Owns: `bookings`, `booking_history`, `idempotency_keys`, `outbox`, `processed_events`.
 
----
+### Inventory Service
 
-### 2. Booking Service
+- Reserve/confirm/release/expire as **single-statement conditional UPDATEs** with the in-database invariant `reserved + sold ≤ total_capacity` ([ADR-004](../docs/trade-offs.md), [state table](data-flow.md#inventory-state-transitions-the-authoritative-table--adr-004)); saga participant via `saga-commands.inventory`.
+- Reservation-leak sweep (ShedLock) routes through the same expiry interlock.
+- Admin capacity edits via optimistic lock. Advisory availability reads via Redis write-through cache.
 
-**Purpose**: Manage booking lifecycle from creation to completion
+### Payment Service
 
-**Responsibilities**:
-- **Create Booking**: Validate request, reserve inventory, initiate payment
-- **Update Booking**: Transition states (PENDING → CONFIRMED → COMPLETED)
-- **Cancel Booking**: Release inventory, trigger refund
-- **Query Bookings**: Retrieve user booking history
-- **Emit Events**: Publish `BookingCreated`, `BookingConfirmed`, `BookingCancelled`
+- Gateway adapter: **record-then-call** with deterministic idempotency keys ([lifecycle + crash matrix](payment-orchestration.md#3-gateway-idempotency-key-lifecycle)), client-side budget limiter 90 req/s with priority classes, circuit breaker, bulkhead worker pool.
+- Ambiguous-outcome resolution (status query vs. webhook race, CAS-settled).
+- **Webhook ingestion**: HMAC verification, event-id dedup, stale-transition no-ops ([design](payment-orchestration.md#7-webhook-ingestion)).
+- **Append-only double-entry ledger**; posts on capture/refund ([ADR-013](../docs/trade-offs.md)).
+- Owns: `payments`, `payment_transactions`, `ledger_entries`, `webhook_events`, `idempotency_keys`.
 
-**Bounded Context**: Booking lifecycle management  
-**Data Ownership**: `bookings` table  
-**Technology**: Spring Boot, JPA, PostgreSQL  
-**API Endpoints**:
-- `POST /api/v1/bookings` - Create booking
-- `GET /api/v1/bookings/{id}` - Get booking details
-- `GET /api/v1/bookings?userId={userId}` - List user bookings
-- `PUT /api/v1/bookings/{id}/cancel` - Cancel booking
+### Orchestration Service
 
-**Scaling**: Horizontal (10-50 pods)  
-**Database**: PostgreSQL with read replicas
+- Saga executor — **all pods consume** `saga-replies`/command outcomes as one consumer group, partitioned by `sagaId` ([ADR-005](../docs/trade-offs.md)); per-key ordering makes each saga single-threaded. No leader-bound execution.
+- ShedLock-guarded sweeps: saga recovery (5 min re-drive / 15 min page), expiry-interlock processing, reconciliation schedules.
+- **Reconciliation module**: event-fed read store, hourly orphan sweeps, daily provider settlement three-way match ([§8](payment-orchestration.md#8-reconciliation-and-ledger)).
+- Admin saga tooling (inspect / force-retry / force-compensate pre-pivot).
 
----
+### Notification Service
 
-### 3. Inventory Service
-
-**Purpose**: Maintain available capacity and prevent overselling
-
-**Responsibilities**:
-- **Check Availability**: Query available quantity for item
-- **Reserve Inventory**: Temporarily hold capacity (optimistic lock)
-- **Release Inventory**: Free reserved capacity (on cancellation)
-- **Confirm Reservation**: Deduct from available quantity (on payment success)
-- **Update Capacity**: Admin operations to change total capacity
-
-**Bounded Context**: Capacity management  
-**Data Ownership**: `inventory`, `inventory_reservations` tables  
-**Technology**: Spring Boot, JPA with Optimistic Locking  
-**Concurrency Control**: `@Version` annotation (optimistic locking)
-
-**API Endpoints**:
-- `GET /api/v1/inventory/{itemId}` - Check availability
-- `POST /api/v1/inventory/{itemId}/reserve` - Reserve quantity
-- `POST /api/v1/inventory/{itemId}/release` - Release reservation
-- `POST /api/v1/inventory/{itemId}/confirm` - Confirm reservation
-
-**Scaling**: Horizontal (5-20 pods)  
-**Database**: PostgreSQL  
-**Caching**: Redis (80% cache hit rate for hot items)
-
----
-
-### 4. Payment Service
-
-**Purpose**: Process payments with external gateway and ensure idempotency
-
-**Responsibilities**:
-- **Authorize Payment**: Initiate payment with gateway (two-phase)
-- **Capture Payment**: Finalize charge after booking confirmed
-- **Refund Payment**: Process refunds for cancellations
-- **Check Status**: Query payment status for reconciliation
-- **Idempotency**: Prevent duplicate charges
-
-**Bounded Context**: Payment processing  
-**Data Ownership**: `payments`, `payment_transactions` tables  
-**Technology**: Spring Boot, Resilience4j (circuit breaker)  
-**External Dependency**: Stripe/Braintree payment gateway
-
-**API Endpoints**:
-- `POST /api/v1/payments` - Authorize payment
-- `POST /api/v1/payments/{id}/capture` - Capture authorized payment
-- `POST /api/v1/payments/{id}/refund` - Refund payment
-- `GET /api/v1/payments/{id}/status` - Check payment status
-
-**Resilience Patterns**:
-- Circuit Breaker: Opens after 50% failure rate
-- Retry: 3 attempts with exponential backoff
-- Timeout: 5 seconds for gateway calls
-- Bulkhead: Dedicated thread pool (10 threads)
-
-**Scaling**: Horizontal (5-15 pods)  
-**Database**: PostgreSQL
-
----
-
-### 5. Orchestration Service
-
-**Purpose**: Coordinate distributed transactions using Saga pattern
-
-**Responsibilities**:
-- **Saga Orchestration**: Manage multi-step workflows
-- **State Management**: Track saga progress (PENDING → COMPLETED/FAILED)
-- **Compensation**: Trigger rollback on failures
-- **Recovery**: Resume incomplete sagas on restart
-- **Monitoring**: Expose saga metrics and status
-
-**Saga Steps (Happy Path)**:
-1. Reserve Inventory
-2. Authorize Payment
-3. Confirm Booking
-4. Capture Payment
-5. Send Notification
-
-**Saga Steps (Compensation Path)**:
-1. Release Inventory
-2. Refund Payment
-3. Cancel Booking
-4. Send Cancellation Notification
-
-**Technology**: Spring Boot, State Machine (Spring Statemachine)  
-**Database**: PostgreSQL (saga state storage)  
-**Scaling**: Horizontal (3-10 pods with leader election)
-
----
-
-### 6. Notification Service
-
-**Purpose**: Send transactional notifications to users
-
-**Responsibilities**:
-- **Email**: Booking confirmation, cancellation, payment receipt
-- **SMS**: Booking reminder, payment alerts
-- **Push Notifications**: Mobile app notifications (future)
-- **Queue Management**: Retry failed notifications
-
-**Bounded Context**: Communication  
-**Technology**: Spring Boot, Kafka Consumer, SendGrid/Twilio  
-**Scaling**: Horizontal (3-10 pods)  
-**Database**: PostgreSQL (notification history)  
-**Queue**: Kafka `notification-queue` topic
+Consumes `notification-requests`; email/SMS via provider adapters with retry + DLT. Never on any critical path (FR5.4).
 
 ---
 
 ## Communication Patterns
 
-### Synchronous (REST)
+| Interaction | Pattern | Why |
+|---|---|---|
+| Client → services | REST via gateway | Immediate answers for hold/status; `202` + poll for payment ([ADR-002](../docs/trade-offs.md)) |
+| Booking → Inventory (reserve, availability) | Synchronous REST (2 s timeout, circuit breaker) | Query-class call needed before responding `201` |
+| Saga steps & compensation | **Kafka commands/replies via outbox** | Durable, retryable, horizontally executed ([ADR-005/008](../docs/trade-offs.md)) — compensation is async, consistently (former REST-vs-event drift resolved) |
+| Domain events → Notification/Recon | Kafka, at-least-once + dedup | Decoupled, replayable |
+| Gateway webhooks → Payment | HTTPS + HMAC | Provider push; unordered by assumption |
 
-Used for operations requiring immediate response:
-- **Client → API Gateway**: All user-facing requests
-- **Booking → Inventory**: Check availability (needs immediate answer)
-- **Booking → Payment**: Authorize payment (user waits for result)
-- **Orchestration → Services**: Saga step execution
-
-**Protocol**: HTTP/1.1 REST  
-**Timeout**: 2-5 seconds  
-**Error Handling**: Circuit breaker, retry with backoff
-
----
-
-### Asynchronous (Kafka Events)
-
-Used for eventual consistency and decoupling:
-- **Booking → Notification**: Send confirmation (not critical path)
-- **Payment → Analytics**: Track revenue (no immediate need)
-- **All Services → Audit**: Log events for compliance
-- **Saga Compensation**: Trigger rollbacks
-
-**Topics**:
-- `booking-events`: BookingCreated, BookingConfirmed, BookingCancelled
-- `payment-events`: PaymentAuthorized, PaymentCaptured, PaymentRefunded
-- `inventory-events`: InventoryReserved, InventoryReleased
-- `notification-queue`: EmailRequested, SMSRequested
-
-**Delivery Guarantee**: At-least-once  
-**Ordering**: Per partition key (bookingId)  
-**Retention**: 7 days
+**Delivery semantics, once**: at-least-once everywhere; effectively-once via `processed_events` + CAS guards ([data-flow.md](data-flow.md)). Ordering per partition key only.
 
 ---
 
 ## Data Architecture
 
-### Database per Service Pattern
+Database-per-service (ownership table and all DDL: [data-flow.md](data-flow.md)). Money-path DBs run synchronous standbys (RPO 0); every service connects through PgBouncer with the pool arithmetic in [capacity-and-slo.md §7](../docs/capacity-and-slo.md). Storage projections and retention: capacity doc §6 *(the sizing table formerly here disagreed with the data-flow projections by ~3 orders of magnitude; there is now exactly one model)*.
 
-Each service owns its data. No shared databases.
-
-| Service | Database | Tables | Size (1M bookings/month) |
-|---------|----------|--------|--------------------------|
-| Booking | `booking_db` | `bookings`, `booking_history` | 500 GB |
-| Inventory | `inventory_db` | `inventory`, `inventory_reservations` | 50 GB |
-| Payment | `payment_db` | `payments`, `payment_transactions` | 200 GB |
-| Orchestration | `saga_db` | `saga_instances`, `saga_steps` | 100 GB |
-| Notification | `notification_db` | `notifications`, `notification_log` | 300 GB |
-
----
-
-### Caching Strategy
-
-**Redis Cache**:
-- **Hot Inventory**: Top 1000 items (95% of queries)
-- **Idempotency Keys**: 24-hour TTL
-- **Rate Limiting**: Token bucket counters
-- **Session Data**: User session state
-
-**Cache Eviction**:
-- **Write-Through**: Update cache on every inventory change
-- **TTL**: 5-minute expiry for inventory data
-- **Invalidation**: Explicit invalidate on admin updates
+Caching (inventory advisory cache, status projection, RYW-by-primary-routing, stampede protection): defined once in [capacity-and-slo.md §5](../docs/capacity-and-slo.md).
 
 ---
 
 ## Security Architecture
 
-### Authentication Flow
-
-```
-User Login
-  ↓
-Identity Provider (OAuth2)
-  ↓
-JWT Token (15-minute expiry)
-  ↓
-API Gateway validates JWT
-  ↓
-Forward to Service with userId
-```
+- **Edge**: TLS 1.3; CDN/WAF DDoS absorption; JWT (15-min) validated at the gateway; RBAC (`USER`, `ADMIN`, `PARTNER`, `SUPPORT`) from claims.
+- **Inter-service**: mTLS (mesh); services additionally verify caller identity for admin-class operations.
+- **Webhooks**: HMAC-SHA256 + timestamp tolerance + event-id dedup; dedicated ingress and rate-limit class ([payment-orchestration.md §7](payment-orchestration.md)).
+- **PCI**: client-side tokenization — no PAN/CVV ever enters the system; gateway payloads field-whitelisted before persistence; payment audit logs retained 13 months (NFR6, [assumptions SA2](../docs/assumptions.md)).
+- **Abuse**: rate limits, per-item admission, per-user hold caps (3 active / 1 per item).
+- **Secrets**: Vault/cloud secret manager; webhook-secret rotation with dual-accept windows.
 
 ---
 
-### Authorization
+## Deployment
 
-**RBAC (Role-Based Access Control)**:
-- `USER`: Create/view own bookings
-- `ADMIN`: View all bookings, update inventory
-- `PARTNER`: Create bookings on behalf of users
-- `SUPPORT`: View bookings, initiate refunds
+Kubernetes, namespace `booking-system`. Stateless deployments per service (pod counts: [capacity-and-slo.md §8](../docs/capacity-and-slo.md)); PostgreSQL via Patroni (sync standby on money paths); PgBouncer sidecar-or-tier per database; Redis cluster (cache tier); **Kafka on KRaft** (3 brokers, RF 3 — no ZooKeeper). Zero-downtime deploys with expand/contract migrations ([failure-scenarios.md §8](../docs/failure-scenarios.md)); every scheduled job ShedLock-named ([assumptions OA3](../docs/assumptions.md)).
 
-**Enforcement Point**: API Gateway checks `roles` claim in JWT
-
----
-
-### Data Protection
-
-- **TLS 1.3**: All external traffic encrypted
-- **mTLS**: Inter-service communication (via service mesh)
-- **Database Encryption**: AES-256 at rest
-- **Secret Management**: HashiCorp Vault or AWS Secrets Manager
-- **PII Masking**: Mask email/phone in logs
-
----
-
-## Scalability Design
-
-### Horizontal Scaling
-
-All services are stateless and can scale horizontally:
-- **API Gateway**: 5-20 instances (based on RPS)
-- **Booking Service**: 10-50 instances (write-heavy)
-- **Inventory Service**: 5-20 instances (read-heavy with cache)
-- **Payment Service**: 5-15 instances (external gateway bottleneck)
-- **Notification Service**: 3-10 instances (async, non-blocking)
-
----
-
-### Database Scaling
-
-**Write Scaling**:
-- Vertical scaling (current): 32 vCPU, 128 GB RAM
-- Sharding (future): Horizontal sharding by userId hash
-
-**Read Scaling**:
-- Read replicas: 2-5 replicas per service
-- Caching: Redis for hot data (80% cache hit rate)
-
----
-
-### Kafka Scaling
-
-- **Partitions**: 12 partitions per topic (allows 12 parallel consumers)
-- **Replication**: Factor of 3 (tolerates 2 broker failures)
-- **Brokers**: 3 brokers (expandable to 10+)
-
----
-
-## Deployment Architecture
-
-### Kubernetes Cluster
-
-```
-Namespace: booking-system
-
-Deployments:
-- api-gateway (5 replicas)
-- booking-service (10 replicas)
-- inventory-service (5 replicas)
-- payment-service (5 replicas)
-- orchestration-service (3 replicas)
-- notification-service (3 replicas)
-
-StatefulSets:
-- postgresql-booking (1 primary + 2 replicas)
-- postgresql-inventory (1 primary + 1 replica)
-- postgresql-payment (1 primary + 1 replica)
-- redis-cluster (6 nodes)
-- kafka-cluster (3 brokers + 3 zookeepers)
-```
-
----
-
-### Resource Allocation
-
-| Service | CPU Request | CPU Limit | Memory Request | Memory Limit |
-|---------|-------------|-----------|----------------|--------------|
-| API Gateway | 500m | 1000m | 512 MB | 1 GB |
-| Booking Service | 500m | 1500m | 1 GB | 2 GB |
-| Inventory Service | 500m | 1000m | 512 MB | 1 GB |
-| Payment Service | 500m | 1500m | 1 GB | 2 GB |
-| Orchestration | 500m | 1000m | 512 MB | 1 GB |
-| Notification | 250m | 500m | 256 MB | 512 MB |
+| Service | CPU req/limit | Memory req/limit |
+|---|---|---|
+| Gateway | 500m / 1000m | 512 MB / 1 GB |
+| Booking | 500m / 1500m | 1 GB / 2 GB |
+| Inventory | 500m / 1000m | 512 MB / 1 GB |
+| Payment | 500m / 1500m | 1 GB / 2 GB |
+| Orchestration | 500m / 1000m | 512 MB / 1 GB |
+| Notification | 250m / 500m | 256 MB / 512 MB |
 
 ---
 
 ## Observability
 
-### Metrics (Prometheus)
-
-- **RED Metrics**: Rate, Errors, Duration for all APIs
-- **Business Metrics**: Booking success rate, payment conversion
-- **Infrastructure**: CPU, memory, disk, network
-- **Database**: Connection pool utilization, query latency
-- **Kafka**: Consumer lag, producer throughput
-
----
-
-### Logging (ELK Stack)
-
-- **Structured Logs**: JSON format with correlation IDs
-- **Log Levels**: ERROR, WARN, INFO, DEBUG
-- **Centralized**: Elasticsearch for aggregation
-- **Retention**: 30 days (compliance requirement)
-
----
-
-### Tracing (Jaeger/OpenTelemetry)
-
-- **Trace Coverage**: 100% of requests
-- **Span Details**: Service calls, database queries, Kafka events
-- **Sampling**: 100% errors, 1% success (cost optimization)
+- **Metrics (Prometheus)**: RED per API; funnel stages (holds, initiations, confirms, declines, sold-outs — the SLO inputs, capacity doc §3); saga transition rates + stuck count; gateway budget utilization; outbox backlog; consumer lag; DLT depth; pool saturation.
+- **Logs (ELK)**: structured JSON, correlation ids, PII masked; 30-day retention **except payment audit logs at 13 months** (PCI).
+- **Traces (OpenTelemetry/Jaeger)**: propagation across REST **and** Kafka hops (trace context in message headers). Sampling: head-based — 100 % of errors, 1 % of successes *(instrumentation covers all requests; sampling decides retention — the former "100 % coverage" vs "1 % sampling" wording conflated the two)*.
+- **Paging**: per-scenario alert catalog in [failure-scenarios.md](../docs/failure-scenarios.md) and [payment-orchestration.md §9](payment-orchestration.md).
 
 ---
 
 ## Key Design Principles
 
-1. **Service Autonomy**: Each service independently deployable
-2. **Data Ownership**: One service per database (no sharing)
-3. **Eventual Consistency**: Accept delays for cross-service data
-4. **Idempotency**: All state-changing operations are idempotent
-5. **Resilience**: Bulkheads, circuit breakers, retries
-6. **Observability**: Trace, log, and meter everything
-7. **Security**: Zero trust, encrypt everything, authenticate always
-
----
+1. **The database arbitrates** — inventory truth is a conditional UPDATE, never application memory or cache.
+2. **No dual writes** — every state change and its event commit together (outbox).
+3. **At-least-once + idempotent everything** — dedup tables and CAS guards, not delivery-order hopes.
+4. **Money moves are recorded before they happen** — record-then-call, append-only ledger, daily provider reconciliation.
+5. **Fail fast, degrade in order** — timeouts nest ([hierarchy](payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock)); the degradation ladder is explicit.
+6. **One source per number** — capacity doc for quantities, timeout hierarchy for durations, ADRs for decisions.
 
 ## Related Documents
 
-- [Sequence Diagrams](../sequence-diagrams/) - Detailed interaction flows
-- [Data Flow](../data-flow/) - Data ownership and propagation
-- [Problem Statement](../../docs/problem-statement.md) - Requirements
-- [Trade-offs](../../docs/trade-offs.md) - Design decisions
+[trade-offs.md (ADRs)](../docs/trade-offs.md) · [capacity-and-slo.md](../docs/capacity-and-slo.md) · [payment-orchestration.md](payment-orchestration.md) · [sequence-diagrams.md](sequence-diagrams.md) · [data-flow.md](data-flow.md) · [api-contract.md](../docs/api-contract.md) · [failure-scenarios.md](../docs/failure-scenarios.md)
