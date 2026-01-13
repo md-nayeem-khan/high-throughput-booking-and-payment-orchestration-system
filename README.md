@@ -1,621 +1,145 @@
 # High-Throughput Booking and Payment Orchestration System
 
-> A production-grade, distributed booking and payment orchestration platform designed to handle concurrent reservations, idempotent payment workflows, and distributed consistency across multiple microservices. Built with fault tolerance, horizontal scalability, and real-world production patterns in mind.
+> A production-grade design for a distributed booking and payment platform: atomic inventory holds under flash-sale contention, saga-orchestrated payments with a defined pivot and crash-safe gateway idempotency, transactional outbox messaging, and provider-reconciled money handling. Documented decision-first — every load-bearing choice is an ADR with rejected alternatives.
 
 [![Java](https://img.shields.io/badge/Java-17-orange.svg)](https://openjdk.java.net/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.2-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-blue.svg)](https://www.postgresql.org/)
-[![Kafka](https://img.shields.io/badge/Apache%20Kafka-3.6-black.svg)](https://kafka.apache.org/)
+[![Kafka](https://img.shields.io/badge/Apache%20Kafka-3.6%20(KRaft)-black.svg)](https://kafka.apache.org/)
 [![Redis](https://img.shields.io/badge/Redis-7.2-red.svg)](https://redis.io/)
 
 ---
 
 ## Project Overview
 
-This system addresses the complex challenges faced by high-scale booking platforms (travel, ride-hailing, event ticketing) where **inventory consistency**, **payment reliability**, and **concurrent access** are critical. Inspired by real-world systems at companies like Agoda, Grab, and Airbnb, this implementation demonstrates production-ready patterns for handling:
+This system addresses the hard problems of high-scale booking platforms (travel, ticketing, ride-hailing): **inventory that must never oversell**, **payments that must never duplicate or orphan**, and **flash-sale concurrency** that concentrates thousands of requests per second on a single item. The design demonstrates:
 
-- **Atomic booking and payment workflows** across distributed services
-- **Inventory over-booking prevention** under high concurrency
-- **Payment idempotency** to handle retries safely
-- **Distributed transaction orchestration** with compensating actions
-- **Fault tolerance** and graceful degradation under partial failures
+- **Two-step booking flow** — an instant, database-only inventory hold (`201`, P99 < 300 ms), then asynchronous payment orchestration (`202` + poll). No user request ever blocks on the payment gateway ([ADR-002](docs/architecture-decision-records.md)).
+- **Overselling prevented in the database** — single-statement conditional UPDATEs with a CHECK-constraint backstop; the application never arbitrates inventory from memory ([ADR-004](docs/architecture-decision-records.md)).
+- **Saga orchestration with a pivot** — backward compensation (void, release) before inventory confirmation; forward-only recovery (capture retries) after it ([payment-orchestration.md](architecture/payment-orchestration.md)).
+- **Crash-safe payments** — deterministic gateway idempotency keys persisted *before* every gateway call, with a documented crash-point matrix; ambiguous timeouts resolve via status-query/webhook race with auto-void of late authorizations.
+- **Effectively-once processing** — at-least-once delivery everywhere, made safe by transactional outbox, consumer dedup, and CAS state guards ([ADR-008/009](docs/architecture-decision-records.md)). (No false "exactly-once" claims.)
+- **Money as money** — integer minor units end-to-end, append-only double-entry ledger, daily three-way reconciliation against the provider's settlement records ([ADR-012/013](docs/architecture-decision-records.md)).
 
-**Business Context:** In booking systems, a single oversold item or duplicate payment can result in significant financial loss and customer trust erosion. This architecture ensures exactly-once semantics for payments while maintaining high availability and throughput.
+**The funnel insight that makes the numbers work**: payment volume is bounded by *inventory*, not request rate — 10,000 req/s at the front door compresses to double-digit payments/s against a 100 req/s gateway budget. The math: [capacity-and-slo.md](docs/capacity-and-slo.md).
 
 ---
 
-## Core Capabilities
+## Design Highlights
 
-### Transactional Integrity
-- ✅ **Saga Pattern Implementation** for distributed transactions with compensating actions
-- ✅ **Optimistic Locking** to prevent inventory overselling without distributed locks
-- ✅ **Idempotency Keys** for safe retry of payment and booking operations
-- ✅ **Two-Phase Booking** (reserve → confirm) with automatic timeout handling
+### Correctness
+- Atomic conditional-UPDATE inventory holds; invariant `reserved + sold ≤ total_capacity` enforced in Postgres
+- DB-first idempotency with in-flight state (`INSERT … ON CONFLICT` gate): concurrent duplicates get `409 + Retry-After`, completed duplicates replay the stored response — Redis is a cache, never the correctness layer
+- One timeout hierarchy (gateway 8 s ⊂ step budgets ⊂ 10-minute hold window) and an expiry/saga **interlock** that makes charged-without-inventory impossible (worst case: an auto-void)
+- Transactional outbox in every service — state change and event commit atomically; the outbox protects against **broker** outages and dual-write loss (it requires the DB to be up, as it should)
 
-### Scalability & Performance
-- ✅ **Horizontal Scalability** across all service layers
-- ✅ **Redis-based Distributed Caching** for inventory hot paths
-- ✅ **Asynchronous Event-Driven Communication** via Kafka
-- ✅ **Database Read Replicas** for query scalability
-- ✅ **Connection Pooling** and optimized database access patterns
+### Resilience
+- Circuit breakers, bulkheads, and a client-side **gateway budget limiter** (90 req/s, priority: auth > void > capture > refund)
+- Per-consumer dead-letter topics with a redrive runbook; compensation dead-letters page immediately
+- Explicit degradation ladder — what sheds first, per level, with triggers ([failure-scenarios.md §7](docs/failure-scenarios.md))
+- RPO 0 on booking/payment databases (synchronous standby); failover ≤ 60 s
 
-### Reliability & Resilience
-- ✅ **Circuit Breakers** for external payment gateway failures (Resilience4j)
-- ✅ **Exponential Backoff Retry** with jitter for transient failures
-- ✅ **Dead Letter Queues** for failed message processing
-- ✅ **Health Checks** and graceful shutdown mechanisms
-- ✅ **Distributed Tracing** for end-to-end request visibility
-
-### Observability
-- ✅ **Structured Logging** with correlation IDs across services
-- ✅ **Prometheus Metrics** (latency, throughput, error rates)
-- ✅ **Grafana Dashboards** for real-time monitoring
-- ✅ **OpenTelemetry Integration** for distributed tracing
-- ✅ **Custom Business Metrics** (booking success rate, payment conversion)
+### Scale
+- Stateless services; saga execution spread across **all** orchestrator pods via Kafka partitioning (no leader bottleneck)
+- PgBouncer in front of every database with documented pool arithmetic (no 1,000-connection surprises)
+- Flash-sale admission control per item; sold-out rejection is one failed UPDATE or a cached marker
+- Hot-item ceiling stated honestly (single-row TPS) with the sub-pooling escape hatch on the roadmap
 
 ---
 
 ## Tech Stack
 
-### Backend Services
-- **Java 17** with modern language features (records, sealed classes)
-- **Spring Boot 3.2** (Web, Data JPA, Cloud)
-- **Spring Cloud Gateway** for API gateway and rate limiting
-- **Spring Cloud Config** for centralized configuration
-
-### Data Layer
-- **PostgreSQL 15** (primary transactional database)
-- **Redis 7.2** (distributed caching, rate limiting, session management)
-- **Flyway** for database migrations and versioning
-
-### Messaging & Events
-- **Apache Kafka 3.6** (event streaming, async communication)
-- **Spring Kafka** for producer/consumer implementation
-- **Avro** for schema evolution and backward compatibility
-
-### Resilience & Patterns
-- **Resilience4j** (circuit breakers, rate limiters, bulkheads)
-- **Saga Pattern** for distributed transaction orchestration
-- **Outbox Pattern** for reliable event publishing
-
-### Observability & Operations
-- **Prometheus** (metrics collection)
-- **Grafana** (visualization and alerting)
-- **OpenTelemetry** (distributed tracing)
-- **ELK Stack** (centralized logging)
-- **Spring Boot Actuator** (health checks and endpoints)
-
-### Containerization & Orchestration
-- **Docker** & **Docker Compose** for local development
-- **Kubernetes-ready** with health probes and resource limits
-- **Helm Charts** (optional for K8s deployment)
+**Services**: Java 17, Spring Boot 3.2 (MVC — thread model justified in [ADR-003](docs/architecture-decision-records.md)), Spring Cloud Gateway ([ADR-011](docs/architecture-decision-records.md)), Resilience4j, ShedLock (all scheduled jobs), Flyway (expand/contract migrations)
+**Data**: PostgreSQL 15 (Patroni; sync standby on money paths) + PgBouncer, Redis 7.2 (caches/rate limits — never source of truth)
+**Messaging**: Kafka 3.6 in KRaft mode, Avro + Schema Registry (BACKWARD compatibility), transactional outbox with `SKIP LOCKED` relay
+**Observability**: Prometheus + Grafana, OpenTelemetry/Jaeger (trace context through Kafka headers), ELK
+**Platform**: Docker Compose (local), Kubernetes-ready (probes, resource limits, HPA + lag-based scaling)
 
 ---
 
 ## Architecture Summary
 
-The system follows a **microservice-based architecture** with clear service boundaries and data ownership. Communication patterns include:
+Six components: **Gateway** (auth, rate limits, flash-sale admission), **Booking** (holds, lifecycle, expiry sweep), **Inventory** (conditional-UPDATE state machine), **Payment** (record-then-call gateway adapter, HMAC webhooks, ledger), **Orchestration** (saga executor on all pods, reconciliation), **Notification** (event-driven, never a saga step).
 
-- **Synchronous REST APIs** for real-time operations (booking creation, payment initiation)
-- **Asynchronous Kafka Events** for eventual consistency and cross-service notifications
-- **API Gateway** for routing, authentication, and rate limiting
+Synchronous REST is reserved for queries and the hold path; all saga traffic rides Kafka commands/replies through the outbox. Consistency: strong inside each service, saga-bounded eventual across them, read-your-writes by primary routing for a user's own bookings.
 
-**Service Decomposition:**
-- **Booking Service**: Manages booking lifecycle (create, confirm, cancel)
-- **Inventory Service**: Maintains available capacity with optimistic locking
-- **Payment Service**: Handles payment processing with idempotency
-- **Orchestration Service**: Coordinates Saga workflows with compensation logic
-- **Notification Service**: Sends confirmations and alerts to users
-
-**Distributed Consistency Strategy:**  
-The Saga pattern ensures that multi-service transactions either complete fully or compensate gracefully. Each service publishes domain events to Kafka, enabling eventual consistency across bounded contexts. The Outbox pattern guarantees reliable event publishing even during database failures.
-
-**Concurrency Control:**  
-Optimistic locking with version numbers prevents lost updates. Redis distributed locks are used sparingly for critical sections requiring strong coordination (e.g., flash sale inventory).
-
-**Detailed Architecture**: See [architecture/](architecture/) folder for diagrams and deep dives.
+Deep dives: [architecture/](architecture/) — [system-architecture.md](architecture/system-architecture.md) · [payment-orchestration.md](architecture/payment-orchestration.md) · [sequence-diagrams.md](architecture/sequence-diagrams.md) · [data-model-and-flow.md](architecture/data-model-and-flow.md)
 
 ---
 
-## Reliability & Scalability Highlights
-
-### Idempotency & Retries
-- **Idempotency Keys**: All state-changing APIs accept client-generated idempotency keys stored in Redis (24-hour TTL)
-- **Retry Strategy**: Exponential backoff with max 5 retries for transient failures
-- **Duplicate Detection**: Database unique constraints on booking IDs and payment transaction IDs
-
-### Circuit Breakers & Timeouts
-- **Payment Gateway Circuit Breaker**: Opens after 50% failure rate over 10 requests
-- **Timeout Configuration**: 
-  - Booking API: 3s timeout
-  - Payment API: 5s timeout
-  - Inter-service calls: 2s timeout
-
-### Horizontal Scalability
-- **Stateless Services**: All services can scale independently
-- **Kafka Consumer Groups**: Parallel processing with automatic rebalancing
-- **Database Connection Pooling**: HikariCP with 20 connections per instance
-
-### Transaction Boundaries
-- **Single Database per Service**: No distributed transactions across databases
-- **Saga Coordination**: Orchestration service maintains saga state in dedicated tables
-- **Compensation Logic**: Each service implements rollback operations for its local transactions
-
-### Data Consistency Models
-- **Strong Consistency**: Within single service boundaries (ACID transactions)
-- **Eventual Consistency**: Across services via Kafka events
-- **Read-Your-Writes**: Achieved through routing consistency in API Gateway
-
----
-
-## Quick Start
-
-### Prerequisites
-- **Docker 24+** and Docker Compose 2+
-- **Java 17+** (OpenJDK or Oracle JDK)
-- **Maven 3.8+**
-- **8GB RAM minimum** (16GB recommended)
-
-### Local Development Setup
-
-#### 1. Start Infrastructure Services
-
-```bash
-# Start PostgreSQL, Kafka, Redis, Prometheus, Grafana, and Jaeger
-docker-compose up -d
-
-# Wait for all services to be healthy (approximately 30-60 seconds)
-docker-compose ps
-
-# Verify infrastructure health
-docker-compose logs postgres-booking | tail -20
-docker-compose logs kafka-1 | tail -20
-docker-compose logs redis-master-1 | tail -20
-```
-
-#### 2. Build the Project
-
-```bash
-# Build all modules
-./mvnw clean install
-
-# Skip tests for faster build (not recommended)
-./mvnw clean install -DskipTests
-
-# Build specific module
-cd booking-service
-../mvnw clean package
-```
-
-#### 3. Run Services Locally
-
-Option A: Run all services using Maven (for development)
-```bash
-# Terminal 1: API Gateway (Port 8000)
-cd api-gateway
-../mvnw spring-boot:run
-
-# Terminal 2: Booking Service (Port 8001)
-cd booking-service
-../mvnw spring-boot:run
-
-# Terminal 3: Inventory Service (Port 8002)
-cd inventory-service
-../mvnw spring-boot:run
-
-# Terminal 4: Payment Service (Port 8003)
-cd payment-service
-../mvnw spring-boot:run
-
-# Terminal 5: Orchestration Service (Port 8004)
-cd orchestration-service
-../mvnw spring-boot:run
-
-# Terminal 6: Notification Service (Port 8005)
-cd notification-service
-../mvnw spring-boot:run
-```
-
-Option B: Build and run Docker containers
-```bash
-# Build Docker images for all services
-./mvnw clean package jib:dockerBuild
-
-# Start all services with docker-compose
-docker-compose -f docker-compose.yml -f docker-compose.services.yml up -d
-```
-
-#### 4. Verify Services
-
-```bash
-# Check API Gateway health
-curl http://localhost:8000/actuator/health
-
-# Check Booking Service health
-curl http://localhost:8001/actuator/health
-
-# View all service metrics endpoints
-curl http://localhost:8001/actuator/prometheus
-```
-
-#### 5. Access Monitoring Dashboards
-
-- **Kafka UI**: http://localhost:8080 - Monitor Kafka topics and messages
-- **Prometheus**: http://localhost:9090 - Query metrics
-- **Grafana**: http://localhost:3000 (admin/admin) - Visualize metrics
-- **Jaeger**: http://localhost:16686 - Distributed tracing
-- **API Documentation (Swagger)**: 
-  - Booking Service: http://localhost:8001/swagger-ui.html
-  - Inventory Service: http://localhost:8002/swagger-ui.html
-  - Payment Service: http://localhost:8003/swagger-ui.html
-
-### Create Kafka Topics
-
-```bash
-# Access Kafka container
-docker exec -it kafka-1 bash
-
-# Create topics with replication factor 3
-kafka-topics --create --topic booking-events \
-  --bootstrap-server kafka-1:9092,kafka-2:9093,kafka-3:9094 \
-  --partitions 12 --replication-factor 3
-
-kafka-topics --create --topic payment-events \
-  --bootstrap-server kafka-1:9092,kafka-2:9093,kafka-3:9094 \
-  --partitions 12 --replication-factor 3
-
-kafka-topics --create --topic inventory-events \
-  --bootstrap-server kafka-1:9092,kafka-2:9093,kafka-3:9094 \
-  --partitions 12 --replication-factor 3
-
-kafka-topics --create --topic notification-queue \
-  --bootstrap-server kafka-1:9092,kafka-2:9093,kafka-3:9094 \
-  --partitions 12 --replication-factor 3
-
-# List all topics
-kafka-topics --list --bootstrap-server kafka-1:9092
-```
-
-### Stop Services
-
-```bash
-# Stop all Docker services
-docker-compose down
-
-# Stop and remove volumes (clean slate)
-docker-compose down -v
-
-# Stop specific service
-docker-compose stop booking-service
-```
-
----
-
-## Project Structure
-
-```
-high-throughput-booking-orchestration-system/
-├── pom.xml                          # Parent POM with dependency management
-├── docker-compose.yml               # Infrastructure services
-├── .gitignore                       # Git ignore rules
-├── README.md                        # This file
-│
-├── common/                          # Shared utilities and DTOs
-│   ├── src/main/java/              # Common code
-│   └── pom.xml
-│
-├── api-gateway/                     # Spring Cloud Gateway
-│   ├── src/main/java/              # Gateway implementation
-│   ├── src/main/resources/         # Configuration
-│   └── pom.xml
-│
-├── booking-service/                 # Booking management
-│   ├── src/main/java/              # Service implementation
-│   ├── src/main/resources/         # Configuration
-│   │   └── db/migration/           # Flyway migrations
-│   ├── src/test/java/              # Tests
-│   └── pom.xml
-│
-├── inventory-service/               # Inventory management
-│   ├── src/main/java/
-│   ├── src/main/resources/
-│   │   └── db/migration/
-│   ├── src/test/java/
-│   └── pom.xml
-│
-├── payment-service/                 # Payment processing
-│   ├── src/main/java/
-│   ├── src/main/resources/
-│   │   └── db/migration/
-│   ├── src/test/java/
-│   └── pom.xml
-│
-├── orchestration-service/           # Saga orchestration
-│   ├── src/main/java/
-│   ├── src/main/resources/
-│   │   └── db/migration/
-│   ├── src/test/java/
-│   └── pom.xml
-│
-├── notification-service/            # Notifications (email/SMS)
-│   ├── src/main/java/
-│   ├── src/main/resources/
-│   │   └── db/migration/
-│   ├── src/test/java/
-│   └── pom.xml
-│
-├── observability/                   # Monitoring configuration
-│   ├── prometheus/
-│   │   └── prometheus.yml          # Prometheus config
-│   └── grafana/
-│       └── provisioning/           # Grafana datasources and dashboards
-│
-├── docs/                           # Documentation
-│   ├── problem-statement.md
-│   ├── assumptions.md
-│   ├── trade-offs.md
-│   ├── failure-scenarios.md
-│   └── future-improvements.md
-│
-├── architecture/                   # Architecture documentation
-│   ├── high-level.md
-│   ├── sequence-diagrams.md
-│   └── data-flow.md
-│
-└── planning/                       # Project planning
-    └── issues.csv                  # Task breakdown
-```
-
----
-
-## Build Tools and Code Quality
-
-### Maven Plugins Configured
-
-#### Code Formatting (Spotless)
-Enforces Google Java Format style automatically:
-
-```bash
-# Check code format
-./mvnw spotless:check
-
-# Apply code format
-./mvnw spotless:apply
-```
-
-#### Static Analysis (SpotBugs)
-Detects potential bugs and security vulnerabilities:
-
-```bash
-# Run SpotBugs analysis
-./mvnw spotbugs:check
-
-# Generate HTML report
-./mvnw spotbugs:spotbugs
-# Report: target/spotbugs.html
-```
-
-Includes **FindSecBugs** plugin for security analysis.
-
-#### Test Coverage (JaCoCo)
-Enforces 80% line coverage and 75% branch coverage:
-
-```bash
-# Run tests with coverage
-./mvnw clean test
-
-# Generate coverage report
-./mvnw jacoco:report
-# Report: target/site/jacoco/index.html
-
-# Check coverage thresholds
-./mvnw jacoco:check
-```
-
-#### Build with All Quality Checks
-
-```bash
-# Build with all checks (production profile)
-./mvnw clean verify -Pprod
-
-# This runs:
-# - Unit tests
-# - Integration tests
-# - Code formatting check
-# - SpotBugs analysis
-# - JaCoCo coverage check
-```
-
-### Maven Commands Reference
-
-```bash
-# Clean build
-./mvnw clean
-
-# Compile
-./mvnw compile
-
-# Run unit tests
-./mvnw test
-
-# Run integration tests
-./mvnw verify
-
-# Package JAR
-./mvnw package
-
-# Install to local repository
-./mvnw install
-
-# Skip tests
-./mvnw install -DskipTests
-
-# Update dependencies
-./mvnw versions:display-dependency-updates
-
-# Show dependency tree
-./mvnw dependency:tree
-
-# Build Docker images with Jib
-./mvnw compile jib:dockerBuild
-```
-
----
-
-## Technology Stack Details
-
-### Backend Framework
-- **Java 17** - Modern JDK with records, sealed classes, pattern matching
-- **Spring Boot 3.2.2** - Latest stable release with native support
-- **Spring Cloud 2023.0.0** - Gateway, Config, Netflix components
-
-### Databases
-- **PostgreSQL 16** - Primary transactional database (5 instances - one per service)
-  - Connection pooling: HikariCP
-  - Migrations: Flyway
-  - Features: JSONB support, partial indexes, CTEs
-  
-### Messaging
-- **Apache Kafka 3.6.1** - Event streaming platform
-  - 3 brokers cluster
-  - ZooKeeper coordination
-  - Schema Registry for Avro schemas
-  - 12 partitions per topic, replication factor 3
-  - 7-day retention policy
-
-### Caching
-- **Redis 7.2** - Distributed cache and session store
-  - 3 master nodes (future: + 3 replicas)
-  - AOF + RDB persistence
-  - LRU eviction policy
-
-### Resilience Libraries
-- **Resilience4j 2.2.0** - Circuit breakers, retries, bulkheads
-- **Exponential backoff** with jitter for retries
-- **Timeout handling** for all external calls
-
-### Observability Stack
-- **Micrometer 1.12.2** - Metrics facade
-- **Prometheus 2.49.1** - Metrics collection and storage
-- **Grafana 10.3.1** - Visualization and alerting
-- **OpenTelemetry 1.34.1** - Distributed tracing
-- **Jaeger 1.53** - Trace backend
-- **Logback + Logstash Encoder 7.4** - Structured JSON logging
-
-### API Documentation
-- **Springdoc OpenAPI 3** - OpenAPI 3.0 spec generation
-- **Swagger UI** - Interactive API documentation
-
-### Testing Tools
-- **JUnit 5.10.1** - Unit testing framework
-- **Mockito 5.8.0** - Mocking framework
-- **Testcontainers 1.19.3** - Integration testing with real databases
-- **REST Assured 5.4.0** - API testing
-- **WireMock 3.3.1** - External service mocking
-
-### Build and Deployment
-- **Maven 3.8+** - Build tool
-- **Jib 3.4.0** - Containerless Docker builds
-- **Docker & Docker Compose** - Local development environment
-- **Kubernetes-ready** - Health probes, resource limits, graceful shutdown
+## Design Targets
+
+*(Targets, not measured benchmarks — this repository is currently documentation-first; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
+
+| Metric | Target | Defined in |
+|---|---|---|
+| Peak front-door throughput | 10,000 req/s | [capacity-and-slo.md](docs/capacity-and-slo.md) |
+| Hold API (`POST /bookings`) P99 | < 300 ms | capacity-and-slo.md §3 |
+| Payment confirmation P50 / P99 | ≤ 3 s / ≤ 30 s | capacity-and-slo.md §3 |
+| Browse+hold availability | 99.9 % | composed budget, §3 |
+| Payment journey availability | 99.4 % (gateway SLA dominates — stated, not hidden) | §3 |
+| Overselling / duplicate charges | 0 — invariants, any occurrence is Sev-1 | §3 |
+| RPO (booking/payment DBs) / RTO | 0 / ≤ 60 s | §4 |
 
 ---
 
 ## Documentation Index
 
-Comprehensive design documentation is available in the [`docs/`](docs/) folder:
+| Document | Contents |
+|---|---|
+| [Problem Statement](docs/problem-statement.md) | Requirements (FR/NFR), scope boundaries with reasons, success metrics |
+| [System Architecture](architecture/system-architecture.md) | Topology, responsibilities, communication patterns |
+| [Data Model & Flow](architecture/data-model-and-flow.md) | Full DDL, inventory state machine, event schemas, consistency models |
+| [Payment Orchestration](architecture/payment-orchestration.md) | Saga pivot, key lifecycle + crash matrix, webhooks, reconciliation, ledger |
+| [Sequence Diagrams](architecture/sequence-diagrams.md) | Six Mermaid flows incl. expiry interlock and crash recovery |
+| [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
+| [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
+| [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
+| [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
+| [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |
+| [Future Improvements](docs/future-improvements.md) | Roadmap: sub-pooling, sharding, multi-region, Temporal evaluation |
 
-| Document | Description |
-|----------|-------------|
-| [Problem Statement](docs/problem-statement.md) | Business context, functional and non-functional requirements |
-| [Assumptions](docs/assumptions.md) | System boundaries, business rules, and out-of-scope items |
-| [Trade-offs](docs/trade-offs.md) | Key architectural decisions with alternatives and rationale |
-| [Failure Scenarios](docs/failure-scenarios.md) | Production failure cases and recovery strategies |
-| [Future Improvements](docs/future-improvements.md) | Scalability enhancements and roadmap |
+---
 
-**Architecture Diagrams:**
-- [High-Level Architecture](architecture/high-level/)
-- [Sequence Diagrams](architecture/sequence-diagrams/)
-- [Data Flow](architecture/data-flow/)
+## How to Read This Design
+
+This is a documentation-first repository — there is no runnable code yet (implementation milestones are tracked in [future-improvements.md](docs/future-improvements.md)). Suggested reading order:
+
+1. [Problem Statement](docs/problem-statement.md) — requirements, scope, success metrics
+2. [System Architecture](architecture/system-architecture.md) — topology and service responsibilities
+3. [Data Model & Flow](architecture/data-model-and-flow.md) — schemas, state machines, consistency
+4. [Payment Orchestration](architecture/payment-orchestration.md) — saga, pivot, idempotency, crash matrix
+5. [Sequence Diagrams](architecture/sequence-diagrams.md) — the six critical flows, visualized
+6. [API Contract](docs/api-contract.md) — the external REST surface
+7. [Capacity & SLOs](docs/capacity-and-slo.md) — every load-bearing number
+8. [Failure Scenarios](docs/failure-scenarios.md) — what breaks, detection, recovery, runbooks
+9. [Architecture Decision Records](docs/architecture-decision-records.md) — why, with rejected alternatives
+10. [Assumptions](docs/assumptions.md) — what the design takes as given
+11. [Future Improvements](docs/future-improvements.md) — the roadmap
+
+**Short on time?** Read 1, 2, and 4 — then skim the ADRs.
 
 ---
 
 ## Testing Strategy
 
-- **Unit Tests**: xxx%+ coverage with JUnit 5 and Mockito
-- **Integration Tests**: Testcontainers for PostgreSQL, Kafka, Redis
-- **Contract Tests**: Spring Cloud Contract for API compatibility
-- **Load Tests**: Gatling scenarios for xxxk concurrent bookings
-- **Chaos Engineering**: Resilience testing with Toxiproxy
-
----
-
-## Development
-
-### Build from Source
-
-```bash
-# Build all services
-./mvnw clean package
-
-# Run specific service
-cd booking-service
-../mvnw spring-boot:run
-
-# Run tests
-./mvnw test
-```
-
-### Code Quality
-
-```bash
-# Static analysis
-./mvnw spotbugs:check
-
-# Code formatting
-./mvnw spring-javaformat:apply
-
-# Dependency check
-./mvnw versions:display-dependency-updates
-```
-
----
-
-## Performance Benchmarks
-
-Tested on: xxx-core CPU, xxxGB RAM, SSD storage
-
-| Metric | Value |
-|--------|-------|
-| Concurrent Bookings | xxx req/s |
-| P50 Latency | xxxms |
-| P99 Latency | xxxms |
-| P99.9 Latency | xxxms |
-| Successful Booking Rate | xxx% |
-| Payment Idempotency Success | xxx% |
-| Database Connection Pool Utilization | xxx% |
+- **Unit**: JUnit 5 + Mockito; coverage target > 80 % (NFR7.4)
+- **Integration**: Testcontainers (PostgreSQL, Kafka, Redis) — outbox relay, idempotency gate, and state-guard behavior are integration-tested, not mocked
+- **Contract**: Spring Cloud Contract on every PR
+- **Load**: k6/Gatling scenarios mirroring the capacity model (baseline / spike / flash-sale funnel); CI gates per future-improvements §4.2
+- **Chaos**: failure-catalog scenarios (§9 matrix) exercised via Toxiproxy locally, Chaos Mesh in-cluster
 
 ---
 
 ## Contributing
 
-This is a portfolio project, but feedback and suggestions are welcome! Please open an issue for discussions.
-
----
+Portfolio project — feedback and design discussion welcome via issues.
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) file for details.
-
----
+MIT — see [LICENSE](LICENSE).
 
 ## Author
 
-**Md. Nayeem Khan**  
-Senior Software Engineer
-
-- LinkedIn: [linkedin.com/in/mdnayeemkhan/](https://linkedin.com/in/mdnayeemkhan/)
-- Email: nayeem1505@gmail.com
-- Portfolio: [nayeemkhan.dev](https://www.nayeemkhan.dev/)
-
----
+**Md. Nayeem Khan** — Senior Software Engineer
+[linkedin.com/in/mdnayeemkhan](https://linkedin.com/in/mdnayeemkhan/) · [nayeemkhan.dev](https://www.nayeemkhan.dev/) · nayeem1505@gmail.com

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document explicitly defines the assumptions, constraints, and boundaries of the High-Throughput Booking and Payment Orchestration System. Clear assumptions enable better design decisions and prevent scope creep.
+This document states the assumptions and boundaries the design depends on. Every assumption is either something we verified with a stakeholder/provider or a stated bet; when one changes, the ADRs that depend on it ([architecture-decision-records.md](architecture-decision-records.md)) must be revisited. Numeric models live in [capacity-and-slo.md](capacity-and-slo.md); timeout values live in the [timeout hierarchy](../architecture/payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock) — this document references both rather than restating them.
 
 ---
 
@@ -10,42 +10,32 @@ This document explicitly defines the assumptions, constraints, and boundaries of
 
 ### BA1: Booking Model
 
-- **Single Item Booking**: Each booking request is for one inventory item type (no multi-item carts)
-- **Quantity Support**: Users can book multiple units of the same item (e.g., 3 hotel rooms)
-- **Reservation Duration**: Inventory reservations expire after **5 minutes** if payment not completed
-- **Booking Window**: Bookings can be made up to **90 days in advance**
-- **Minimum Booking Value**: No minimum order value enforced (configurable per environment)
+- **Single item type per booking**; multiple units of that item allowed (e.g., 3 rooms).
+- **One deadline governs everything**: the inventory hold and the payment window are the same **10-minute** deadline (`expires_at`). *(The former separate 5-minute hold and 10-minute confirmation timeout are unified — one clock, one sweep, one interlock.)*
+- Bookings up to 90 days in advance; no minimum order value.
 
 ### BA2: Payment Processing
 
-- **Single Payment Method**: One payment method per booking (no split payments)
-- **Currency**: All transactions in **USD** (no multi-currency support)
-- **Payment Gateway**: Integration with single external payment provider (Stripe/Braintree pattern)
-- **Prepayment Model**: Full payment required upfront before booking confirmation
-- **No Stored Cards**: Payment tokens not stored (users enter card details per transaction)
-- **Authorization Hold**: Payment gateway supports **authorization + capture** two-phase flow
+- Single external gateway (Stripe/Braintree pattern); one payment method per booking; full prepayment; USD only.
+- **Client-side tokenization**: the client exchanges card data directly with the gateway for a one-time token; this system receives and stores **only the token** — no PAN/CVV ever transits our services (NFR6.1). No cards on file.
+- Gateway supports **authorization + capture**, idempotency keys on all mutating calls, and a status-query API addressable by our key/reference.
+- **Authorization validity: 7 days** — this bounds the capture retry-forward horizon ([payment-orchestration.md §6](../architecture/payment-orchestration.md)).
 
-### BA3: Inventory Management
+### BA3: Inventory
 
-- **Finite Inventory**: All items have finite capacity (no unlimited inventory)
-- **Static Capacity**: Inventory capacity does not change dynamically (admin updates only)
-- **Single Location**: No multi-datacenter inventory splitting initially
-- **Homogeneous Items**: All units of same inventory item are interchangeable
-- **No Overbooking Strategy**: Unlike airlines, system never intentionally oversells
+- Finite capacity per item; admin-only capacity changes (optimistic-locked, [ADR-004](architecture-decision-records.md)); all units of an item interchangeable; no intentional overbooking; single logical inventory location.
 
 ### BA4: User Behavior
 
-- **Authenticated Users**: All booking requests come from authenticated users
-- **Single Active Booking**: User can have multiple bookings, but each request is independent
-- **Client Retries**: Clients may retry failed requests with same idempotency key
-- **Network Reliability**: Clients may experience network failures during transactions
+- All requests carry a verified identity (external IdP).
+- Clients retry with the same `Idempotency-Key` on network failure (the contract *requires* it — [api-contract.md](api-contract.md)); 10–20 % of mutating requests may be retries.
+- Payment declines are common (≈ 20 % of initiations, [funnel](capacity-and-slo.md#1-business-volume-and-traffic-model)); users get **3 attempts** per booking within the window.
 
 ### BA5: Business Rules
 
-- **No Modification**: Bookings cannot be modified (cancel and rebook instead)
-- **Cancellation Policy**: Full refund if cancelled > 24 hours before event (simplified)
-- **Grace Period**: Payment failures allow 3 retry attempts before cancellation
-- **Confirmation Timeout**: Bookings not confirmed within 10 minutes are auto-cancelled
+- No booking modification: cancel and rebook.
+- Cancelling `PENDING_PAYMENT`: free, immediate hold release. Cancelling `CONFIRMED`: manual admin workflow (customer refunds out of scope; automated *compensation* voids/refunds in scope — problem-statement.md).
+- Third failed payment attempt → early expiry (hold released, reason recorded) rather than squatting on inventory for the rest of the window.
 
 ---
 
@@ -53,218 +43,77 @@ This document explicitly defines the assumptions, constraints, and boundaries of
 
 ### TA1: Infrastructure
 
-- **Cloud Deployment**: System runs on cloud infrastructure (AWS/GCP/Azure pattern)
-- **Container Orchestration**: Kubernetes or equivalent for service orchestration
-- **Managed Services**: Using managed PostgreSQL, Kafka, Redis (not self-hosted)
-- **Regional Deployment**: Single region initially (future: multi-region)
-- **Resource Availability**: Sufficient compute, memory, and storage resources provisioned
+Cloud deployment; Kubernetes; managed PostgreSQL/Kafka/Redis; single region (multi-region is roadmap); resources per [capacity-and-slo.md §8](capacity-and-slo.md).
 
 ### TA2: Data Characteristics
 
-- **Write Pattern**: 60% reads, 40% writes during normal load
-- **Peak Load**: 10x normal load during flash sales and promotional events
-- **Data Volume**: ~10 million bookings per month
-- **Hot Data**: Last 30 days of bookings account for 90% of queries
-- **Event Retention**: Kafka events retained for 7 days
+- Traffic is **read-dominated** (~85 % reads at the API: browse, polls, history — see the traffic table in capacity-and-slo.md §1). *(The former "60/40 read/write" figure conflated API traffic with DB operations and is retired.)*
+- 10 M confirmed bookings/month; request→booking conversion per the stated funnel; peak = 10× normal during flash sales, 15–30 min duration.
+- Hot data: last 30 days ≈ 90 % of queries. Kafka retention 7 days (the outbox + recon store are the durable record).
 
 ### TA3: Message Delivery
 
-- **At-Least-Once Delivery**: Kafka guarantees at-least-once message delivery
-- **Idempotent Consumers**: All Kafka consumers must handle duplicate messages
-- **Ordering Guarantee**: Events for same booking are ordered (partition key = bookingId)
-- **Message Size**: Event payloads < 1MB (typical < 10KB)
-- **Consumer Lag**: Acceptable lag < 10 seconds under normal load
+- **At-least-once, everywhere.** Every consumer is idempotent via `processed_events` dedup + CAS state guards ([data-model-and-flow.md](../architecture/data-model-and-flow.md)) — this is a system law, not a per-consumer choice.
+- Ordering per partition key only (`bookingId`/`sagaId`); **no cross-topic ordering** is assumed by any consumer.
+- Payloads < 1 MB (typical < 10 KB). Consumer lag budget: ≤ 5 s normal (matches the cross-service consistency target NFR3.2); alert at 10 s; flash-sale saga-command backlog governed by the drain-time guardrail (capacity-and-slo.md §2).
 
-### TA4: Database
+### TA4: Databases
 
-- **ACID Guarantees**: PostgreSQL provides full ACID compliance within single database
-- **No Cross-Database Transactions**: Each service has dedicated database (no 2PC)
-- **Connection Pooling**: 20 connections per service instance (configurable)
-- **Read Replicas**: Available for query scaling (eventual consistency acceptable)
-- **Backup Strategy**: Point-in-time recovery available (15-minute RPO)
+- PostgreSQL per service; full ACID within each. No cross-database transactions, no cross-database queries — including reconciliation ([ADR-013](architecture-decision-records.md)).
+- **Money-path DBs (Booking, Payment) run a synchronous standby → RPO 0**; others async (RPO ≤ 5 s). Failover RTO ≤ 60 s (Patroni). PITR backups are DR of last resort, *not* the durability mechanism. ([capacity-and-slo.md §4](capacity-and-slo.md))
+- All connections via PgBouncer (transaction mode); pool arithmetic in capacity-and-slo.md §7.
 
-### TA5: Consistency Model
+### TA5: Consistency
 
-- **Strong Consistency**: Within single service boundaries (same database)
-- **Eventual Consistency**: Across services via events (acceptable delay: < 5 seconds)
-- **Read-Your-Writes**: User sees their own updates immediately (routing consistency)
-- **Monotonic Reads**: Queries to read replicas may lag but never go backward in time
+Strong within service; saga-bounded eventual across services (≤ 5 s after payment outcome); read-your-writes via primary routing for a user's own bookings; replica reads pinned per session for monotonicity. (One definition — [capacity-and-slo.md §5](capacity-and-slo.md).)
 
-### TA6: External Dependencies
+### TA6: Payment Gateway (external SLA/limits we design against)
 
-- **Payment Gateway Availability**: 99.5% SLA from payment provider
-- **Gateway Response Time**: P99 < 3 seconds for payment authorization
-- **Rate Limits**: Payment gateway allows 100 requests/second per account
-- **Webhook Reliability**: Payment gateway sends webhooks for async status updates
-- **Retry Policy**: Gateway accepts retries with idempotency keys
+| Property | Assumed value | Where it binds |
+|---|---|---|
+| Availability SLA | 99.5 % | Journey SLO composition |
+| Auth latency | P99 ≤ 3 s (we time out at 8 s) | Timeout hierarchy |
+| **Rate limit** | **100 req/s account-wide** | We self-limit at 90 req/s with priority classes (auth > void > capture > refund) — [capacity-and-slo.md §1](capacity-and-slo.md). The flash-sale funnel is what makes this compatible with 10 k req/s at the front door. |
+| Idempotency | Keys honored on authorize/capture/void/refund; replay returns original result | Crash-point matrix |
+| Webhooks | HMAC-signed, at-least-once, **unordered** | Webhook design ([payment-orchestration.md §7](../architecture/payment-orchestration.md)) |
+| Settlement export | Daily, itemized | Provider reconciliation |
 
 ### TA7: Network
 
-- **Latency**: Inter-service latency < 5ms (same data center)
-- **Bandwidth**: Sufficient for 10k requests/second peak traffic
-- **Timeouts**: Service-to-service calls timeout after 2 seconds
-- **Circuit Breaker**: Opens after 50% error rate over 10 requests
-- **Load Balancing**: Round-robin with health check-based removal
+Inter-service latency < 5 ms same-region; service-to-service REST (queries only) timeout 2 s; all other timeouts per the [hierarchy](../architecture/payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock). Circuit breakers on all outbound REST (open at 50 % failure over a 20-call window, half-open probe after 30 s).
 
 ---
 
 ## Security Assumptions
 
-### SA1: Authentication & Authorization
-
-- **Identity Provider**: External IdP (OAuth2/OIDC) handles user authentication
-- **JWT Tokens**: Stateless JWT tokens with 15-minute expiry
-- **RBAC**: Role-based access control enforced at API Gateway
-- **Service Mesh**: mTLS for inter-service communication (Istio/Linkerd pattern)
-
-### SA2: Data Protection
-
-- **TLS**: All external traffic encrypted with TLS 1.3
-- **Secrets Management**: Credentials stored in Vault/AWS Secrets Manager
-- **PCI Compliance**: No raw card data stored (payment tokens only)
-- **Data Masking**: PII masked in logs and monitoring dashboards
-
-### SA3: Threat Model
-
-- **DDoS Protection**: Handled at CDN/WAF layer (Cloudflare/AWS Shield)
-- **Rate Limiting**: 100 requests/minute per user, 10k/minute per IP
-- **SQL Injection**: Prevented via parameterized queries (JPA)
-- **CSRF**: Not applicable (stateless API, no cookies)
+- **SA1**: External OIDC IdP; 15-min JWTs validated at the gateway; RBAC roles in claims; mTLS between services (mesh).
+- **SA2**: TLS 1.3 external; AES-256 at rest; secrets in Vault/cloud secret manager with rotation; webhook HMAC secrets rotated with dual-accept windows; PII masked in logs; gateway payloads field-whitelisted before persistence (PCI).
+- **SA3**: DDoS at CDN/WAF; rate limits 100 req/min/user and 10 k req/min/IP; **per-user hold caps (3 active, 1 per item)** against hold-and-abandon inventory attacks; parameterized queries only; CSRF n/a (stateless API).
 
 ---
 
 ## Operational Assumptions
 
-### OA1: Deployment
-
-- **Blue-Green Deployment**: Zero-downtime releases via blue-green strategy
-- **Database Migrations**: Backward-compatible schema changes only
-- **Rollback Capability**: Ability to rollback to previous version within 5 minutes
-- **Feature Flags**: Gradual rollout of new features via feature flags
-
-### OA2: Monitoring
-
-- **APM Tools**: Prometheus + Grafana for metrics, ELK for logs
-- **Alerting**: PagerDuty/Opsgenie integration for critical alerts
-- **On-Call**: 24/7 on-call rotation for production incidents
-- **Runbooks**: Documented procedures for common failure scenarios
-
-### OA3: Scaling
-
-- **Auto-Scaling**: Kubernetes HPA scales pods based on CPU/memory
-- **Database Scaling**: Vertical scaling for writes, read replicas for reads
-- **Cache Scaling**: Redis cluster can add nodes dynamically
-- **Kafka Scaling**: Topic partitions can be increased (no decrease)
+- **OA1**: Rolling/blue-green deploys; schema changes are backward-compatible **expand/contract** only (both app versions must run against the same schema mid-deploy — [failure-scenarios.md §8](failure-scenarios.md)); rollback to previous app version ≤ 5 min; feature flags for risky paths.
+- **OA2**: Prometheus + Grafana, ELK, OpenTelemetry/Jaeger; PagerDuty; 24/7 on-call; runbooks per failure scenario.
+- **OA3**: HPA on CPU + consumer-lag; every scheduled job (expiry sweep, recovery sweep, reconciliation, purges) runs under a **named ShedLock** — no job may assume it is a singleton by deployment count.
 
 ---
 
-## Explicit Out-of-Scope
+## Load Profile (summary — authoritative in [capacity-and-slo.md](capacity-and-slo.md))
 
-### Not Included in Current Design
+Normal peak ~1,000 req/s (mix per §1); flash sale 10,000 req/s front-door with per-item admission at 500 holds/s; payment work bounded by inventory, drained ≤ 90 payments/s against the gateway budget. *(The former "50,000 pending requests queued in Kafka" figure described a queue the old architecture didn't have; the real queue is `saga-commands`, and its guardrail is drain time vs. the hold window.)*
 
-1. **Refund Processing**
-   - Assumption: Refunds handled manually via admin portal
-   - Future: Automated refund workflows with payment gateway integration
+## Upstream Dependencies
 
-2. **User Account Management**
-   - Assumption: Separate user service manages profiles, preferences
-   - Current scope: Booking system accepts userId as input
+| Dependency | SLA | Timeout | Failure strategy |
+|---|---|---|---|
+| Payment gateway | 99.5 % | 8 s | Retry ≤ 2 (transient), ambiguity resolution, circuit breaker, budget limiter |
+| Email/SMS providers | 99.0 % | 10 s | Queue + retry; never on any critical path |
+| Identity provider | 99.9 % | 2 s | JWT validation is local (JWKS cached); IdP outage blocks new logins, not API calls |
 
-3. **Fraud Detection**
-   - Assumption: Basic rate limiting only
-   - Future: ML-based fraud scoring, velocity checks
+## Evolution
 
-4. **Multi-Tenancy**
-   - Assumption: Single organization deployment
-   - Future: Tenant isolation with separate schemas
+Assumption changes trigger: ADR review → stakeholder sign-off → doc updates → migration plan if live systems are affected.
 
-5. **Compliance Reporting**
-   - Assumption: Manual export of data for audits
-   - Future: Automated compliance dashboards (SOX, GDPR)
-
-6. **Advanced Analytics**
-   - Assumption: Basic operational metrics only
-   - Future: Business intelligence, forecasting, ML recommendations
-
-7. **Mobile SDKs**
-   - Assumption: REST APIs only, clients implement their own SDKs
-   - Future: Official iOS/Android SDKs
-
-8. **Real-Time Inventory Updates**
-   - Assumption: Clients poll for inventory changes
-   - Future: WebSocket/SSE for push notifications
-
-9. **Geographic Distribution**
-   - Assumption: Single region deployment
-   - Future: Multi-region active-active with CRDT-based inventory
-
-10. **A/B Testing Framework**
-    - Assumption: Feature flags for gradual rollout only
-    - Future: Integrated experimentation platform
-
----
-
-## Load Assumptions
-
-### Normal Load Profile
-
-- **Requests per Second**: 1,000 booking requests/sec
-- **Concurrent Users**: 50,000 active users
-- **Database QPS**: 5,000 queries/sec (read + write)
-- **Kafka Events**: 2,000 events/sec
-- **Cache Hit Rate**: 80% for inventory queries
-
-### Peak Load Profile (Flash Sale)
-
-- **Requests per Second**: 10,000 booking requests/sec (10x normal)
-- **Concurrent Users**: 500,000 active users
-- **Duration**: 15-30 minutes peak duration
-- **Success Rate Target**: > 95% (some requests may fail gracefully)
-- **Queue Depth**: Up to 50,000 pending requests in Kafka
-
-### Growth Projections
-
-- **Year 1**: 100 million bookings/year
-- **Year 2**: 250 million bookings/year (2.5x growth)
-- **Year 3**: 500 million bookings/year (5x initial)
-
----
-
-## Dependency Assumptions
-
-### Upstream Dependencies
-
-| Dependency | Availability SLA | Timeout | Fallback Strategy |
-|------------|------------------|---------|-------------------|
-| Payment Gateway | 99.5% | 5s | Retry with backoff, circuit breaker |
-| Email Service | 99.0% | 10s | Queue for retry, not critical path |
-| SMS Service | 99.0% | 10s | Queue for retry, not critical path |
-| Identity Provider | 99.9% | 2s | Circuit breaker, cached tokens |
-
-### Downstream Dependencies
-
-- No critical downstream dependencies (system is backend-of-backend)
-
----
-
-## Testing Assumptions
-
-- **Unit Tests**: Cover business logic, run in < 30 seconds
-- **Integration Tests**: Use Testcontainers, run in < 5 minutes
-- **Load Tests**: Run nightly against staging environment
-- **Chaos Tests**: Weekly Chaos Monkey runs in pre-production
-- **Contract Tests**: Verified on every PR to prevent breaking changes
-
----
-
-## Evolution of Assumptions
-
-This document will be updated as system requirements evolve. Major assumption changes require:
-
-1. **Architecture Review**: Assess impact on design decisions
-2. **Stakeholder Approval**: Business and engineering alignment
-3. **Documentation Update**: Reflect changes in all related docs
-4. **Migration Plan**: If assumption change affects existing system
-
-**Last Updated**: 2026-01-11  
-**Next Review**: Quarterly or on major requirement change
+**Last Updated**: 2026-08-03 · **Next Review**: quarterly or on major requirement change
