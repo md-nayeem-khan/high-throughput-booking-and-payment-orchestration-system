@@ -1,0 +1,6 @@
+* text=auto
+
+# Executed inside Linux containers or by POSIX shells: CRLF breaks them
+*.sh text eol=lf
+mvnw text eol=lf
+*.cmd text eol=crlf

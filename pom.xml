@@ -23,53 +23,37 @@
   <properties>
     <!-- Java Version -->
     <java.version>17</java.version>
-    <maven.compiler.source>17</maven.compiler.source>
-    <maven.compiler.target>17</maven.compiler.target>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
     <!-- Spring Boot and Cloud -->
-    <spring-boot.version>3.2.2</spring-boot.version>
-    <spring-cloud.version>2023.0.0</spring-cloud.version>
+    <spring-boot.version>3.2.12</spring-boot.version>
+    <spring-cloud.version>2023.0.5</spring-cloud.version>
 
     <!-- Database -->
-    <postgresql.version>42.7.1</postgresql.version>
     <flyway.version>10.7.1</flyway.version>
-    <hikaricp.version>5.1.0</hikaricp.version>
 
     <!-- Messaging -->
-    <kafka.version>3.6.1</kafka.version>
-    <avro.version>1.11.3</avro.version>
-
-    <!-- Caching -->
-    <redis.version>3.2.2</redis.version>
-    <caffeine.version>3.1.8</caffeine.version>
+    <avro.version>1.11.4</avro.version>
 
     <!-- Resilience -->
     <resilience4j.version>2.2.0</resilience4j.version>
 
     <!-- Observability -->
-    <micrometer.version>1.12.2</micrometer.version>
-    <opentelemetry.version>1.34.1</opentelemetry.version>
-    <logback.version>1.4.14</logback.version>
     <logstash-logback.version>7.4</logstash-logback.version>
 
     <!-- API Documentation -->
     <springdoc-openapi.version>2.3.0</springdoc-openapi.version>
 
     <!-- Testing -->
-    <junit.version>5.10.1</junit.version>
-    <mockito.version>5.8.0</mockito.version>
-    <testcontainers.version>1.19.3</testcontainers.version>
-    <rest-assured.version>5.4.0</rest-assured.version>
+    <testcontainers.version>1.21.4</testcontainers.version>
     <wiremock.version>3.3.1</wiremock.version>
 
     <!-- Utilities -->
     <lombok.version>1.18.30</lombok.version>
+    <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
     <mapstruct.version>1.5.5.Final</mapstruct.version>
     <guava.version>33.0.0-jre</guava.version>
-    <apache-commons-lang3.version>3.14.0</apache-commons-lang3.version>
-    <springdoc.version>2.3.0</springdoc.version>
 
     <!-- Plugins -->
     <maven-compiler-plugin.version>3.12.1</maven-compiler-plugin.version>
@@ -93,7 +77,16 @@
         <scope>import</scope>
       </dependency>
 
-      <!-- Spring Boot Dependencies -->
+      <!-- Testcontainers BOM - overrides Spring Boot's version, which cannot talk to Docker Engine 29+ -->
+      <dependency>
+        <groupId>org.testcontainers</groupId>
+        <artifactId>testcontainers-bom</artifactId>
+        <version>${testcontainers.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+
+      <!-- Spring Boot Dependencies: versions not listed below are managed here -->
       <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-dependencies</artifactId>
@@ -113,11 +106,6 @@
 
       <!-- Database -->
       <dependency>
-        <groupId>org.postgresql</groupId>
-        <artifactId>postgresql</artifactId>
-        <version>${postgresql.version}</version>
-      </dependency>
-      <dependency>
         <groupId>org.flywaydb</groupId>
         <artifactId>flyway-core</artifactId>
         <version>${flyway.version}</version>
@@ -127,47 +115,15 @@
         <artifactId>flyway-database-postgresql</artifactId>
         <version>${flyway.version}</version>
       </dependency>
-      <dependency>
-        <groupId>com.zaxxer</groupId>
-        <artifactId>HikariCP</artifactId>
-        <version>${hikaricp.version}</version>
-      </dependency>
 
       <!-- Kafka -->
-      <dependency>
-        <groupId>org.apache.kafka</groupId>
-        <artifactId>kafka-clients</artifactId>
-        <version>${kafka.version}</version>
-      </dependency>
       <dependency>
         <groupId>org.apache.avro</groupId>
         <artifactId>avro</artifactId>
         <version>${avro.version}</version>
       </dependency>
 
-      <!-- Caching -->
-      <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-data-redis</artifactId>
-        <version>${spring-boot.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.github.ben-manes.caffeine</groupId>
-        <artifactId>caffeine</artifactId>
-        <version>${caffeine.version}</version>
-      </dependency>
-
       <!-- Observability -->
-      <dependency>
-        <groupId>io.micrometer</groupId>
-        <artifactId>micrometer-registry-prometheus</artifactId>
-        <version>${micrometer.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.opentelemetry</groupId>
-        <artifactId>opentelemetry-api</artifactId>
-        <version>${opentelemetry.version}</version>
-      </dependency>
       <dependency>
         <groupId>net.logstash.logback</groupId>
         <artifactId>logstash-logback-encoder</artifactId>
@@ -182,48 +138,6 @@
       </dependency>
 
       <!-- Testing -->
-      <dependency>
-        <groupId>org.junit.jupiter</groupId>
-        <artifactId>junit-jupiter</artifactId>
-        <version>${junit.version}</version>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>org.mockito</groupId>
-        <artifactId>mockito-core</artifactId>
-        <version>${mockito.version}</version>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>org.mockito</groupId>
-        <artifactId>mockito-junit-jupiter</artifactId>
-        <version>${mockito.version}</version>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>org.testcontainers</groupId>
-        <artifactId>testcontainers</artifactId>
-        <version>${testcontainers.version}</version>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>org.testcontainers</groupId>
-        <artifactId>postgresql</artifactId>
-        <version>${testcontainers.version}</version>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>org.testcontainers</groupId>
-        <artifactId>kafka</artifactId>
-        <version>${testcontainers.version}</version>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.rest-assured</groupId>
-        <artifactId>rest-assured</artifactId>
-        <version>${rest-assured.version}</version>
-        <scope>test</scope>
-      </dependency>
       <dependency>
         <groupId>org.wiremock</groupId>
         <artifactId>wiremock-standalone</artifactId>
@@ -246,20 +160,24 @@
       <dependency>
         <groupId>org.springdoc</groupId>
         <artifactId>springdoc-openapi-starter-webflux-ui</artifactId>
-        <version>${springdoc.version}</version>
+        <version>${springdoc-openapi.version}</version>
       </dependency>
       <dependency>
         <groupId>com.google.guava</groupId>
         <artifactId>guava</artifactId>
         <version>${guava.version}</version>
       </dependency>
-      <dependency>
-        <groupId>org.apache.commons</groupId>
-        <artifactId>commons-lang3</artifactId>
-        <version>${apache-commons-lang3.version}</version>
-      </dependency>
     </dependencies>
   </dependencyManagement>
+
+  <dependencies>
+    <!-- Compile-time only, so it is not inherited through the common module -->
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <scope>provided</scope>
+    </dependency>
+  </dependencies>
 
   <build>
     <pluginManagement>
@@ -270,8 +188,8 @@
           <artifactId>maven-compiler-plugin</artifactId>
           <version>${maven-compiler-plugin.version}</version>
           <configuration>
-            <source>${java.version}</source>
-            <target>${java.version}</target>
+            <release>${java.version}</release>
+            <parameters>true</parameters>
             <annotationProcessorPaths>
               <path>
                 <groupId>org.projectlombok</groupId>
@@ -282,6 +200,11 @@
                 <groupId>org.mapstruct</groupId>
                 <artifactId>mapstruct-processor</artifactId>
                 <version>${mapstruct.version}</version>
+              </path>
+              <path>
+                <groupId>org.projectlombok</groupId>
+                <artifactId>lombok-mapstruct-binding</artifactId>
+                <version>${lombok-mapstruct-binding.version}</version>
               </path>
             </annotationProcessorPaths>
           </configuration>
@@ -332,6 +255,8 @@
           <artifactId>maven-failsafe-plugin</artifactId>
           <version>${maven-failsafe-plugin.version}</version>
           <configuration>
+            <!-- Test against classes: the repackaged Boot jar hides them under BOOT-INF -->
+            <classesDirectory>${project.build.outputDirectory}</classesDirectory>
             <includes>
               <include>**/*IntegrationTest.java</include>
               <include>**/*IT.java</include>
@@ -390,6 +315,7 @@
             <threshold>Low</threshold>
             <xmlOutput>true</xmlOutput>
             <failOnError>true</failOnError>
+            <excludeFilterFile>${maven.multiModuleProjectDirectory}/config/spotbugs/exclude.xml</excludeFilterFile>
             <plugins>
               <plugin>
                 <groupId>com.h3xstream.findsecbugs</groupId>
@@ -413,6 +339,12 @@
           <groupId>org.jacoco</groupId>
           <artifactId>jacoco-maven-plugin</artifactId>
           <version>${jacoco-maven-plugin.version}</version>
+          <configuration>
+            <excludes>
+              <exclude>**/*Application.class</exclude>
+              <exclude>**/*MapperImpl.class</exclude>
+            </excludes>
+          </configuration>
           <executions>
             <execution>
               <id>prepare-agent</id>
@@ -420,12 +352,22 @@
                 <goal>prepare-agent</goal>
               </goals>
             </execution>
+            <!-- Integration tests append to the same file, so the gate sees combined coverage -->
+            <execution>
+              <id>prepare-agent-integration</id>
+              <goals>
+                <goal>prepare-agent-integration</goal>
+              </goals>
+              <configuration>
+                <destFile>${project.build.directory}/jacoco.exec</destFile>
+              </configuration>
+            </execution>
             <execution>
               <id>report</id>
               <goals>
                 <goal>report</goal>
               </goals>
-              <phase>test</phase>
+              <phase>verify</phase>
             </execution>
             <execution>
               <id>jacoco-check</id>
@@ -514,49 +456,28 @@
     </pluginManagement>
 
     <plugins>
-      <!-- Enable Enforcer Plugin for all modules -->
+      <!-- Build standards and quality gates, enabled for all modules -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-enforcer-plugin</artifactId>
       </plugin>
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>com.github.spotbugs</groupId>
+        <artifactId>spotbugs-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+      </plugin>
     </plugins>
   </build>
-
-  <profiles>
-    <!-- Development Profile -->
-    <profile>
-      <id>dev</id>
-      <activation>
-        <activeByDefault>true</activeByDefault>
-      </activation>
-      <properties>
-        <spring.profiles.active>dev</spring.profiles.active>
-      </properties>
-    </profile>
-
-    <!-- Production Profile -->
-    <profile>
-      <id>prod</id>
-      <properties>
-        <spring.profiles.active>prod</spring.profiles.active>
-      </properties>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>com.diffplug.spotless</groupId>
-            <artifactId>spotless-maven-plugin</artifactId>
-          </plugin>
-          <plugin>
-            <groupId>com.github.spotbugs</groupId>
-            <artifactId>spotbugs-maven-plugin</artifactId>
-          </plugin>
-          <plugin>
-            <groupId>org.jacoco</groupId>
-            <artifactId>jacoco-maven-plugin</artifactId>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-  </profiles>
 
 </project>

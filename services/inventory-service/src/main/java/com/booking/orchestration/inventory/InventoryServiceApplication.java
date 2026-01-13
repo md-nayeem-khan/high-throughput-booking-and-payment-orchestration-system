@@ -3,7 +3,7 @@ package com.booking.orchestration.inventory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-/** Inventory Service Application Manages inventory reservations with optimistic locking */
+/** Inventory service: atomic conditional-UPDATE reservations (ADR-004). */
 @SpringBootApplication
 public class InventoryServiceApplication {
 

@@ -3,7 +3,7 @@ package com.booking.orchestration.orchestration;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-/** Orchestration Service Application Coordinates saga workflows with compensation logic */
+/** Orchestration service: saga execution and compensation. */
 @SpringBootApplication
 public class OrchestrationServiceApplication {
 

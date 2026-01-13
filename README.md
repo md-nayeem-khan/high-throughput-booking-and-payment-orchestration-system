@@ -57,6 +57,41 @@ This system addresses the hard problems of high-scale booking platforms (travel,
 
 ---
 
+## Getting Started
+
+Requires JDK 17 and Docker with Compose v2. Maven comes from the wrapper (`mvnw.cmd` on Windows).
+
+```bash
+docker compose up -d --wait                                 # local infrastructure
+./mvnw verify                                               # build, tests, and all quality gates
+java -jar services/booking-service/target/booking-service-1.0.0-SNAPSHOT.jar
+curl http://localhost:8001/actuator/health
+```
+
+| Module | Port | Database |
+|---|---|---|
+| `api-gateway` | 8000 | — |
+| `booking-service` | 8001 | `booking_db` |
+| `inventory-service` | 8002 | `inventory_db` |
+| `payment-service` | 8003 | `payment_db` |
+| `orchestration-service` | 8004 | `saga_db` |
+| `notification-service` | 8005 | `notification_db` |
+| `common` | library | — |
+
+**Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
+
+**Quality gates**, all enforced by `./mvnw verify`:
+
+| Gate | Fails when | Fix or inspect |
+|---|---|---|
+| Spotless | Code is not in google-java-format, or a POM is unsorted | `./mvnw spotless:apply` |
+| SpotBugs + FindSecBugs | Any finding outside [config/spotbugs/exclude.xml](config/spotbugs/exclude.xml) | `target/spotbugsXml.xml` |
+| JaCoCo | A package is below 80 % line or 75 % branch coverage, unit and integration tests combined | `target/site/jacoco/index.html` |
+
+`*Test` classes are unit tests. `*IT` classes are integration tests that start their own PostgreSQL through Testcontainers, so they need Docker but not the Compose stack.
+
+---
+
 ## Architecture Summary
 
 Six components: **Gateway** (auth, rate limits, flash-sale admission), **Booking** (holds, lifecycle, expiry sweep), **Inventory** (conditional-UPDATE state machine), **Payment** (record-then-call gateway adapter, HMAC webhooks, ledger), **Orchestration** (saga executor on all pods, reconciliation), **Notification** (event-driven, never a saga step).
@@ -69,7 +104,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## Design Targets
 
-*(Targets, not measured benchmarks — this repository is currently documentation-first; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
+*(Targets, not measured benchmarks — the services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
 
 | Metric | Target | Defined in |
 |---|---|---|
@@ -103,7 +138,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## How to Read This Design
 
-This is a documentation-first repository — there is no runnable code yet (implementation milestones are tracked in [future-improvements.md](docs/future-improvements.md)). Suggested reading order:
+The design came first: the services under [services/](services/) are runnable skeletons, and business logic is tracked in the GitHub issues. Suggested reading order:
 
 1. [Problem Statement](docs/problem-statement.md) — requirements, scope, success metrics
 2. [System Architecture](architecture/system-architecture.md) — topology and service responsibilities
