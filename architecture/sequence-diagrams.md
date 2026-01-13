@@ -2,7 +2,7 @@
 
 ## Overview
 
-Six flows cover the critical paths and the races that make or break the design. All timings compose with the [timeout hierarchy](payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock); latency targets come from [capacity-and-slo.md](../docs/capacity-and-slo.md). Saga steps travel over Kafka via the outbox ([ADR-005/008](../docs/trade-offs.md)); arrows labeled *cmd*/*reply* are asynchronous messages, not RPC.
+Six flows cover the critical paths and the races that make or break the design. All timings compose with the [timeout hierarchy](payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock); latency targets come from [capacity-and-slo.md](../docs/capacity-and-slo.md). Saga steps travel over Kafka via the outbox ([ADR-005/008](../docs/architecture-decision-records.md)); arrows labeled *cmd*/*reply* are asynchronous messages, not RPC.
 
 ---
 
@@ -58,7 +58,7 @@ sequenceDiagram
     Note over C: Notification Svc also emails confirmation (event-driven, never a saga step)
 ```
 
-**Timing targets**: hold `201` P99 < 300 ms; payment `202` P99 < 150 ms; initiation → CONFIRMED observable P50 ≤ 3 s, P99 ≤ 30 s. The client never waits on the gateway inside an HTTP request ([ADR-002](../docs/trade-offs.md)) — this is what makes the old "P50 3.2 s vs 3 s timeout" contradiction impossible by construction.
+**Timing targets**: hold `201` P99 < 300 ms; payment `202` P99 < 150 ms; initiation → CONFIRMED observable P50 ≤ 3 s, P99 ≤ 30 s. The client never waits on the gateway inside an HTTP request ([ADR-002](../docs/architecture-decision-records.md)) — this is what makes the old "P50 3.2 s vs 3 s timeout" contradiction impossible by construction.
 
 ---
 
@@ -196,7 +196,7 @@ sequenceDiagram
     Note over O: saga COMPENSATED. Charged-without-inventory is impossible:<br/>worst case costs a VOID (customer's hold drops off), never a capture.
 ```
 
-Second line of defense: even if a stale sweep already released the hold, `ConfirmInventory`'s own conditional transition (`RESERVED→CONFIRMED`) returns zero rows, and the handler classifies the row's actual state (zero-rows classification law, [data-flow.md](data-flow.md)): `RELEASED`/`EXPIRED` → the saga compensates; already `CONFIRMED` → success replay. Inventory state, not orchestrator memory, is the final arbiter.
+Second line of defense: even if a stale sweep already released the hold, `ConfirmInventory`'s own conditional transition (`RESERVED→CONFIRMED`) returns zero rows, and the handler classifies the row's actual state (zero-rows classification law, [data-model-and-flow.md](data-model-and-flow.md)): `RELEASED`/`EXPIRED` → the saga compensates; already `CONFIRMED` → success replay. Inventory state, not orchestrator memory, is the final arbiter.
 
 ---
 

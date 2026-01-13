@@ -146,7 +146,7 @@ Stampede protection (all caches): single-flight request coalescing per key in ea
 
 ## 6. Storage Projections
 
-Single per-record model — every sizing table in every document derives from this one. (The former high-level.md table claiming 500 GB at 1 M bookings/month contradicted this by ~3 orders of magnitude and has been removed.)
+Single per-record model — every sizing table in every document derives from this one. (The former system-architecture.md table claiming 500 GB at 1 M bookings/month contradicted this by ~3 orders of magnitude and has been removed.)
 
 ### Per-booking write amplification
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document states the assumptions and boundaries the design depends on. Every assumption is either something we verified with a stakeholder/provider or a stated bet; when one changes, the ADRs that depend on it ([trade-offs.md](trade-offs.md)) must be revisited. Numeric models live in [capacity-and-slo.md](capacity-and-slo.md); timeout values live in the [timeout hierarchy](../architecture/payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock) — this document references both rather than restating them.
+This document states the assumptions and boundaries the design depends on. Every assumption is either something we verified with a stakeholder/provider or a stated bet; when one changes, the ADRs that depend on it ([architecture-decision-records.md](architecture-decision-records.md)) must be revisited. Numeric models live in [capacity-and-slo.md](capacity-and-slo.md); timeout values live in the [timeout hierarchy](../architecture/payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock) — this document references both rather than restating them.
 
 ---
 
@@ -23,7 +23,7 @@ This document states the assumptions and boundaries the design depends on. Every
 
 ### BA3: Inventory
 
-- Finite capacity per item; admin-only capacity changes (optimistic-locked, [ADR-004](trade-offs.md)); all units of an item interchangeable; no intentional overbooking; single logical inventory location.
+- Finite capacity per item; admin-only capacity changes (optimistic-locked, [ADR-004](architecture-decision-records.md)); all units of an item interchangeable; no intentional overbooking; single logical inventory location.
 
 ### BA4: User Behavior
 
@@ -53,13 +53,13 @@ Cloud deployment; Kubernetes; managed PostgreSQL/Kafka/Redis; single region (mul
 
 ### TA3: Message Delivery
 
-- **At-least-once, everywhere.** Every consumer is idempotent via `processed_events` dedup + CAS state guards ([data-flow.md](../architecture/data-flow.md)) — this is a system law, not a per-consumer choice.
+- **At-least-once, everywhere.** Every consumer is idempotent via `processed_events` dedup + CAS state guards ([data-model-and-flow.md](../architecture/data-model-and-flow.md)) — this is a system law, not a per-consumer choice.
 - Ordering per partition key only (`bookingId`/`sagaId`); **no cross-topic ordering** is assumed by any consumer.
 - Payloads < 1 MB (typical < 10 KB). Consumer lag budget: ≤ 5 s normal (matches the cross-service consistency target NFR3.2); alert at 10 s; flash-sale saga-command backlog governed by the drain-time guardrail (capacity-and-slo.md §2).
 
 ### TA4: Databases
 
-- PostgreSQL per service; full ACID within each. No cross-database transactions, no cross-database queries — including reconciliation ([ADR-013](trade-offs.md)).
+- PostgreSQL per service; full ACID within each. No cross-database transactions, no cross-database queries — including reconciliation ([ADR-013](architecture-decision-records.md)).
 - **Money-path DBs (Booking, Payment) run a synchronous standby → RPO 0**; others async (RPO ≤ 5 s). Failover RTO ≤ 60 s (Patroni). PITR backups are DR of last resort, *not* the durability mechanism. ([capacity-and-slo.md §4](capacity-and-slo.md))
 - All connections via PgBouncer (transaction mode); pool arithmetic in capacity-and-slo.md §7.
 

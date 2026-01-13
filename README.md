@@ -14,12 +14,12 @@
 
 This system addresses the hard problems of high-scale booking platforms (travel, ticketing, ride-hailing): **inventory that must never oversell**, **payments that must never duplicate or orphan**, and **flash-sale concurrency** that concentrates thousands of requests per second on a single item. The design demonstrates:
 
-- **Two-step booking flow** — an instant, database-only inventory hold (`201`, P99 < 300 ms), then asynchronous payment orchestration (`202` + poll). No user request ever blocks on the payment gateway ([ADR-002](docs/trade-offs.md)).
-- **Overselling prevented in the database** — single-statement conditional UPDATEs with a CHECK-constraint backstop; the application never arbitrates inventory from memory ([ADR-004](docs/trade-offs.md)).
+- **Two-step booking flow** — an instant, database-only inventory hold (`201`, P99 < 300 ms), then asynchronous payment orchestration (`202` + poll). No user request ever blocks on the payment gateway ([ADR-002](docs/architecture-decision-records.md)).
+- **Overselling prevented in the database** — single-statement conditional UPDATEs with a CHECK-constraint backstop; the application never arbitrates inventory from memory ([ADR-004](docs/architecture-decision-records.md)).
 - **Saga orchestration with a pivot** — backward compensation (void, release) before inventory confirmation; forward-only recovery (capture retries) after it ([payment-orchestration.md](architecture/payment-orchestration.md)).
 - **Crash-safe payments** — deterministic gateway idempotency keys persisted *before* every gateway call, with a documented crash-point matrix; ambiguous timeouts resolve via status-query/webhook race with auto-void of late authorizations.
-- **Effectively-once processing** — at-least-once delivery everywhere, made safe by transactional outbox, consumer dedup, and CAS state guards ([ADR-008/009](docs/trade-offs.md)). (No false "exactly-once" claims.)
-- **Money as money** — integer minor units end-to-end, append-only double-entry ledger, daily three-way reconciliation against the provider's settlement records ([ADR-012/013](docs/trade-offs.md)).
+- **Effectively-once processing** — at-least-once delivery everywhere, made safe by transactional outbox, consumer dedup, and CAS state guards ([ADR-008/009](docs/architecture-decision-records.md)). (No false "exactly-once" claims.)
+- **Money as money** — integer minor units end-to-end, append-only double-entry ledger, daily three-way reconciliation against the provider's settlement records ([ADR-012/013](docs/architecture-decision-records.md)).
 
 **The funnel insight that makes the numbers work**: payment volume is bounded by *inventory*, not request rate — 10,000 req/s at the front door compresses to double-digit payments/s against a 100 req/s gateway budget. The math: [capacity-and-slo.md](docs/capacity-and-slo.md).
 
@@ -49,7 +49,7 @@ This system addresses the hard problems of high-scale booking platforms (travel,
 
 ## Tech Stack
 
-**Services**: Java 17, Spring Boot 3.2 (MVC — thread model justified in [ADR-003](docs/trade-offs.md)), Spring Cloud Gateway ([ADR-011](docs/trade-offs.md)), Resilience4j, ShedLock (all scheduled jobs), Flyway (expand/contract migrations)
+**Services**: Java 17, Spring Boot 3.2 (MVC — thread model justified in [ADR-003](docs/architecture-decision-records.md)), Spring Cloud Gateway ([ADR-011](docs/architecture-decision-records.md)), Resilience4j, ShedLock (all scheduled jobs), Flyway (expand/contract migrations)
 **Data**: PostgreSQL 15 (Patroni; sync standby on money paths) + PgBouncer, Redis 7.2 (caches/rate limits — never source of truth)
 **Messaging**: Kafka 3.6 in KRaft mode, Avro + Schema Registry (BACKWARD compatibility), transactional outbox with `SKIP LOCKED` relay
 **Observability**: Prometheus + Grafana, OpenTelemetry/Jaeger (trace context through Kafka headers), ELK
@@ -63,7 +63,7 @@ Six components: **Gateway** (auth, rate limits, flash-sale admission), **Booking
 
 Synchronous REST is reserved for queries and the hold path; all saga traffic rides Kafka commands/replies through the outbox. Consistency: strong inside each service, saga-bounded eventual across them, read-your-writes by primary routing for a user's own bookings.
 
-Deep dives: [architecture/](architecture/) — [high-level.md](architecture/high-level.md) · [payment-orchestration.md](architecture/payment-orchestration.md) · [sequence-diagrams.md](architecture/sequence-diagrams.md) · [data-flow.md](architecture/data-flow.md)
+Deep dives: [architecture/](architecture/) — [system-architecture.md](architecture/system-architecture.md) · [payment-orchestration.md](architecture/payment-orchestration.md) · [sequence-diagrams.md](architecture/sequence-diagrams.md) · [data-model-and-flow.md](architecture/data-model-and-flow.md)
 
 ---
 
@@ -88,33 +88,36 @@ Deep dives: [architecture/](architecture/) — [high-level.md](architecture/high
 | Document | Contents |
 |---|---|
 | [Problem Statement](docs/problem-statement.md) | Requirements (FR/NFR), scope boundaries with reasons, success metrics |
-| [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
-| [ADRs / Trade-offs](docs/trade-offs.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
-| [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
-| [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |
-| [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
-| [Future Improvements](docs/future-improvements.md) | Roadmap: sub-pooling, sharding, multi-region, Temporal evaluation |
-| [High-Level Architecture](architecture/high-level.md) | Topology, responsibilities, communication patterns |
+| [System Architecture](architecture/system-architecture.md) | Topology, responsibilities, communication patterns |
+| [Data Model & Flow](architecture/data-model-and-flow.md) | Full DDL, inventory state machine, event schemas, consistency models |
 | [Payment Orchestration](architecture/payment-orchestration.md) | Saga pivot, key lifecycle + crash matrix, webhooks, reconciliation, ledger |
 | [Sequence Diagrams](architecture/sequence-diagrams.md) | Six Mermaid flows incl. expiry interlock and crash recovery |
-| [Data Flow](architecture/data-flow.md) | Full DDL, inventory state machine, event schemas, consistency models |
+| [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
+| [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
+| [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
+| [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
+| [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |
+| [Future Improvements](docs/future-improvements.md) | Roadmap: sub-pooling, sharding, multi-region, Temporal evaluation |
 
 ---
 
-## Quick Start
+## How to Read This Design
 
-```bash
-git clone https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system.git
-cd high-throughput-booking-and-payment-orchestration-system
+This is a documentation-first repository — there is no runnable code yet (implementation milestones are tracked in [future-improvements.md](docs/future-improvements.md)). Suggested reading order:
 
-# Start infrastructure + services (PostgreSQL, Kafka, Redis, services)
-docker-compose up -d
+1. [Problem Statement](docs/problem-statement.md) — requirements, scope, success metrics
+2. [System Architecture](architecture/system-architecture.md) — topology and service responsibilities
+3. [Data Model & Flow](architecture/data-model-and-flow.md) — schemas, state machines, consistency
+4. [Payment Orchestration](architecture/payment-orchestration.md) — saga, pivot, idempotency, crash matrix
+5. [Sequence Diagrams](architecture/sequence-diagrams.md) — the six critical flows, visualized
+6. [API Contract](docs/api-contract.md) — the external REST surface
+7. [Capacity & SLOs](docs/capacity-and-slo.md) — every load-bearing number
+8. [Failure Scenarios](docs/failure-scenarios.md) — what breaks, detection, recovery, runbooks
+9. [Architecture Decision Records](docs/architecture-decision-records.md) — why, with rejected alternatives
+10. [Assumptions](docs/assumptions.md) — what the design takes as given
+11. [Future Improvements](docs/future-improvements.md) — the roadmap
 
-# Health
-curl http://localhost:8080/actuator/health
-```
-
-**Prerequisites**: Docker 24+, Docker Compose 2+, Java 17+ (for development), 8 GB RAM.
+**Short on time?** Read 1, 2, and 4 — then skim the ADRs.
 
 ---
 

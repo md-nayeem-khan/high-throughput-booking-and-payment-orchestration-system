@@ -1,14 +1,14 @@
-# Data Flow Architecture
+# Data Model and Flow
 
 ## Overview
 
-This document defines data ownership, the authoritative schemas (keys, constraints, indexes and the queries they serve), the inventory state machine, event schemas, and consistency models. Money is stored exclusively as **integer minor units** ([ADR-012](../docs/trade-offs.md)); all timestamps are `TIMESTAMPTZ`. Sizing and retention live in [capacity-and-slo.md](../docs/capacity-and-slo.md) §6 and are not restated here.
+This document defines data ownership, the authoritative schemas (keys, constraints, indexes and the queries they serve), the inventory state machine, event schemas, and consistency models. Money is stored exclusively as **integer minor units** ([ADR-012](../docs/architecture-decision-records.md)); all timestamps are `TIMESTAMPTZ`. Sizing and retention live in [capacity-and-slo.md](../docs/capacity-and-slo.md) §6 and are not restated here.
 
 ---
 
 ## Data Ownership Model
 
-Database-per-service; no service reads another's tables — cross-service data moves via Kafka events (through the outbox, [ADR-008](../docs/trade-offs.md)) or REST queries.
+Database-per-service; no service reads another's tables — cross-service data moves via Kafka events (through the outbox, [ADR-008](../docs/architecture-decision-records.md)) or REST queries.
 
 | Service | Owns | Others access via |
 |---|---|---|
@@ -272,7 +272,7 @@ CREATE TABLE saga_steps (
 | `booking-events` | `bookingId` | Booking → Notification, Recon, (future: Analytics/Audit) | Lifecycle facts |
 | `payment-events` | `bookingId` | Payment → Recon, Notification | Lifecycle facts |
 | `inventory-events` | `itemId` | Inventory → Recon | Lifecycle facts |
-| `saga-commands.<service>` | `sagaId` | Orchestrator → participant | Saga steps ([ADR-005](../docs/trade-offs.md)) |
+| `saga-commands.<service>` | `sagaId` | Orchestrator → participant | Saga steps ([ADR-005](../docs/architecture-decision-records.md)) |
 | `saga-replies` | `sagaId` | Participants → Orchestrator | Step outcomes |
 | `notification-requests` | `userId` | Booking/Payment via events | Delivery queue |
 | `<topic>.DLT` | — | framework | Dead letters (failure-scenarios.md §3.3) |

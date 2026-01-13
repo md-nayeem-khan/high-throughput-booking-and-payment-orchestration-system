@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Catalog of production failure modes: detection, impact, concrete recovery mechanism, prevention, and the alert that fires. Every scenario names its mechanism — there are no placeholder sections. Cross-references: [payment-orchestration.md](../architecture/payment-orchestration.md) (saga/timeouts/webhooks), [capacity-and-slo.md](capacity-and-slo.md) (budgets), [data-flow.md](../architecture/data-flow.md) (schemas/state guards).
+Catalog of production failure modes: detection, impact, concrete recovery mechanism, prevention, and the alert that fires. Every scenario names its mechanism — there are no placeholder sections. Cross-references: [payment-orchestration.md](../architecture/payment-orchestration.md) (saga/timeouts/webhooks), [capacity-and-slo.md](capacity-and-slo.md) (budgets), [data-model-and-flow.md](../architecture/data-model-and-flow.md) (schemas/state guards).
 
 ---
 
@@ -14,7 +14,7 @@ Catalog of production failure modes: detection, impact, concrete recovery mechan
 
 **Detection**: HTTP timeout in the Payment Service worker; `payment_gateway_timeout_total` rate; circuit-breaker state change.
 
-**Impact**: bounded, by design — the user is on the async path ([ADR-002](trade-offs.md)) polling status, so nobody hangs on a spinner; the attempt sits in `AUTH_UNKNOWN`.
+**Impact**: bounded, by design — the user is on the async path ([ADR-002](architecture-decision-records.md)) polling status, so nobody hangs on a spinner; the attempt sits in `AUTH_UNKNOWN`.
 
 **Recovery (the designed procedure, [payment-orchestration.md §4](../architecture/payment-orchestration.md))**: payment CAS → `AUTH_UNKNOWN`; status queries at 10/30/60 s race the gateway webhook; first resolver wins by CAS. Past the 120 s resolution deadline: reply `AuthorizationFailed` (user unblocked, attempt terminal, hold retained for retry) and leave an open resolution task — a late-discovered auth is **auto-voided**. Worst case for the customer: a pending hold that drops off. Never a charge without a booking.
 
@@ -34,7 +34,7 @@ severity: critical
 
 **Recovery — forward, not compensating**: this can only happen **after the pivot**, so the saga re-drives forward: `ConfirmBooking` is a local CAS (idempotent, replayable); capture replays reuse the persisted gateway key ([crash-point matrix](../architecture/payment-orchestration.md#3-gateway-idempotency-key-lifecycle), [Diagram 6](../architecture/sequence-diagrams.md)). Pre-pivot crashes re-drive the pending step the same way; the outbox guarantees no transition event was lost.
 
-**Prevention**: outbox atomicity (state + event in one transaction, [ADR-008](trade-offs.md)); record-then-call for every gateway operation; graceful shutdown (readiness gate + drain) shrinks — but does not need to eliminate — the crash windows, because every window has a replay answer.
+**Prevention**: outbox atomicity (state + event in one transaction, [ADR-008](architecture-decision-records.md)); record-then-call for every gateway operation; graceful shutdown (readiness gate + drain) shrinks — but does not need to eliminate — the crash windows, because every window has a replay answer.
 
 ```yaml
 alert: CapturedWithoutConfirmedBooking
@@ -46,7 +46,7 @@ severity: critical
 
 **Failure**: same logical request arrives twice — network retry, double-click, or a replay days later.
 
-**Recovery/prevention (layered, [ADR-009](trade-offs.md))**:
+**Recovery/prevention (layered, [ADR-009](architecture-decision-records.md))**:
 1. **Atomic idempotency gate** — `INSERT … ON CONFLICT` on `(user_id, idempotency_key)`. Concurrent duplicate sees `IN_PROGRESS` → `409 + Retry-After` (the concurrent-execution window is closed *before* any work happens). Later duplicate sees `COMPLETED` → stored response replayed. Key reuse with a different body → `422`.
 2. **One live attempt per booking** — partial unique index `uq_payments_active`.
 3. **Gateway key dedup** — even a duplicate that somehow reached the gateway replays the original result (`pay-{paymentId}-auth`).
@@ -67,7 +67,7 @@ severity: info   # elevated client-side retry storms; not a correctness risk
 
 **Failure mode addressed by construction**: N requests race for the final unit.
 
-**Mechanism**: the reserve is a single conditional `UPDATE … WHERE reserved + sold + q <= total_capacity` ([ADR-004](trade-offs.md)) — Postgres serializes writers on the row lock for microseconds; exactly one wins; the rest get zero-rows-updated → `409 SOLD_OUT`. There is no read-then-write window, no version-retry storm, and the `chk_no_oversell` CHECK constraint backstops any future code defect. *(The old scenario listed "negative inventory in DB" as a detector — impossible under the constraint; detection is now drift-based.)*
+**Mechanism**: the reserve is a single conditional `UPDATE … WHERE reserved + sold + q <= total_capacity` ([ADR-004](architecture-decision-records.md)) — Postgres serializes writers on the row lock for microseconds; exactly one wins; the rest get zero-rows-updated → `409 SOLD_OUT`. There is no read-then-write window, no version-retry storm, and the `chk_no_oversell` CHECK constraint backstops any future code defect. *(The old scenario listed "negative inventory in DB" as a detector — impossible under the constraint; detection is now drift-based.)*
 
 **Detection (defense in depth, not primary)**: nightly drift audit — `sold` vs. count of `CONFIRMED` reservations, `reserved` vs. count of `RESERVED`; any CHECK-constraint violation in logs (should be zero forever) is a Sev-1 signal of a code path bypassing the conditional update.
 
@@ -117,7 +117,7 @@ severity: warning
 
 **Failure**: producers cannot publish; consumers stall.
 
-**Impact — bounded by the outbox**: services keep committing state + outbox rows locally; **nothing is lost and no dual-write occurs** ([ADR-008](trade-offs.md)). The relay backlog grows; sagas already in flight pause; the **hold path keeps working** (it is REST + local DB). User effect: confirmations delayed, holds still granted.
+**Impact — bounded by the outbox**: services keep committing state + outbox rows locally; **nothing is lost and no dual-write occurs** ([ADR-008](architecture-decision-records.md)). The relay backlog grows; sagas already in flight pause; the **hold path keeps working** (it is REST + local DB). User effect: confirmations delayed, holds still granted.
 
 **Recovery**: relay drains the backlog in `id` order when brokers return; consumers resume from committed offsets; duplicate publishes from relay crash-replay are absorbed by `processed_events`.
 
@@ -167,7 +167,7 @@ severity: critical
 
 **Recovery**: fail fast (3 s acquire timeout) rather than convoying; identify the culprit (leak detection at 60 s hold; `pg_stat_activity` for long transactions — the runbook query in §10); kill offending queries; scale read replicas if the load is legitimate reads misrouted to the primary.
 
-**Prevention — the arithmetic is designed, not discovered** ([capacity-and-slo.md §7](capacity-and-slo.md)): pods × Hikari ≤ PgBouncer `max_client_conn`; server pool 50 ≪ Postgres `max_connections 200`; statement timeout 3 s on OLTP paths; **no external calls inside DB transactions anywhere** (transaction-boundary rules, [data-flow.md](../architecture/data-flow.md)) — the classic cause of pool exhaustion is structurally absent.
+**Prevention — the arithmetic is designed, not discovered** ([capacity-and-slo.md §7](capacity-and-slo.md)): pods × Hikari ≤ PgBouncer `max_client_conn`; server pool 50 ≪ Postgres `max_connections 200`; statement timeout 3 s on OLTP paths; **no external calls inside DB transactions anywhere** (transaction-boundary rules, [data-model-and-flow.md](../architecture/data-model-and-flow.md)) — the classic cause of pool exhaustion is structurally absent.
 
 ```yaml
 alert: PgBouncerSaturation
@@ -181,7 +181,7 @@ severity: warning
 
 | Redis role | Behavior when down |
 |---|---|
-| Idempotency response cache | Falls through to the DB gate ([ADR-009](trade-offs.md)) — slower replays, zero correctness change |
+| Idempotency response cache | Falls through to the DB gate ([ADR-009](architecture-decision-records.md)) — slower replays, zero correctness change |
 | Inventory/browse cache | Misses go to read replicas — see stampede protection below |
 | Status projection (polling) | Polls hit read replicas; raise `Retry-After` 2 s → 5 s via config to shed poll volume |
 | Rate limiting / admission | **Fail-open with alert** (availability over throttling), *except* per-item flash-sale admission, which **fails closed** to a conservative static limit (200 holds/s) — an unprotected hot row is the one thing we won't risk |
@@ -228,7 +228,7 @@ severity: critical
 
 ### 5.3 Stuck saga (no transition, pods healthy)
 
-**Detection**: `idx_saga_stuck` sweep — non-terminal, `next_action_at` overdue by 5 min → re-drive last unanswered command; overdue 15 min → **page** with saga id, step, and last reply. Scheduled waits are not "stuck": the capture retry-forward schedule advances `next_action_at` to each planned retry, so a saga in a designed 1 h/6 h backoff is never hammered or paged by this sweep, and `MANUAL_REVIEW` alerts via its own queue-depth ticket instead ([data-flow.md](../architecture/data-flow.md#orchestration-service-schema)).
+**Detection**: `idx_saga_stuck` sweep — non-terminal, `next_action_at` overdue by 5 min → re-drive last unanswered command; overdue 15 min → **page** with saga id, step, and last reply. Scheduled waits are not "stuck": the capture retry-forward schedule advances `next_action_at` to each planned retry, so a saga in a designed 1 h/6 h backoff is never hammered or paged by this sweep, and `MANUAL_REVIEW` alerts via its own queue-depth ticket instead ([data-model-and-flow.md](../architecture/data-model-and-flow.md#orchestration-service-schema)).
 
 **Resolution tooling (designed, not improvised)**: admin endpoints on the orchestrator — inspect saga timeline (`saga_steps`), force-retry a step, force-compensate (pre-pivot only; post-pivot the tool offers forward options + `MANUAL_REVIEW`), and annotate for audit. Every manual action emits the same events as the automated path, so recon stays truthful.
 
@@ -319,4 +319,4 @@ psql -c "SELECT id, booking_id, status, next_action_at FROM saga_instances
 
 ## Related Documents
 
-[payment-orchestration.md](../architecture/payment-orchestration.md) · [capacity-and-slo.md](capacity-and-slo.md) · [trade-offs.md](trade-offs.md) · [sequence-diagrams.md](../architecture/sequence-diagrams.md)
+[payment-orchestration.md](../architecture/payment-orchestration.md) · [capacity-and-slo.md](capacity-and-slo.md) · [architecture-decision-records.md](architecture-decision-records.md) · [sequence-diagrams.md](../architecture/sequence-diagrams.md)

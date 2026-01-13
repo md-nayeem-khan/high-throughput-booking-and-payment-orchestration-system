@@ -35,7 +35,7 @@ Travel platforms (hotel/flight/car), ride-hailing prepayment, event ticketing wi
 ### FR1: Booking Management
 
 - **FR1.1** Users can create a booking for one inventory item type with a quantity, receiving an immediate hold with a stated deadline (`expires_at`, 10 minutes — the payment window; see [timeout hierarchy](../architecture/payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock)).
-- **FR1.2** Inventory is validated and reserved **atomically at creation** ([ADR-004](trade-offs.md)); a booking is never created without a hold.
+- **FR1.2** Inventory is validated and reserved **atomically at creation** ([ADR-004](architecture-decision-records.md)); a booking is never created without a hold.
 - **FR1.3** Booking states: `PENDING_PAYMENT → CONFIRMED → COMPLETED`, with terminal branches `CANCELLED` (user cancels before paying) and `EXPIRED` (window elapsed, or payment attempts exhausted — reason recorded). `CONFIRMED → CANCELLED` exists only as a manual admin operation in this scope.
 - **FR1.4** Cancelling a `PENDING_PAYMENT` booking releases its hold immediately — except while a payment attempt is in flight, when cancellation is rejected (`409 PAYMENT_IN_PROGRESS`) until the attempt's outcome is recorded; this gate is what keeps a cancel from racing the saga's confirmation window ([api-contract.md](api-contract.md)).
 - **FR1.5** Bookings not confirmed within the payment window are expired automatically, with inventory released via the [expiry/saga interlock](../architecture/payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock) — never by direct sweep-side inventory writes.
@@ -44,25 +44,25 @@ Travel platforms (hotel/flight/car), ride-hailing prepayment, event ticketing wi
 
 - **FR2.1** Inventory counters remain exact under arbitrary concurrency.
 - **FR2.2** Overselling is impossible: `reserved + sold ≤ total_capacity` is enforced **in the database** (conditional updates + CHECK constraint), not in application memory.
-- **FR2.3** Holds (temporary reservations) support confirm, release, and expire transitions, each idempotent via state guards ([data-flow.md](../architecture/data-flow.md)).
+- **FR2.3** Holds (temporary reservations) support confirm, release, and expire transitions, each idempotent via state guards ([data-model-and-flow.md](../architecture/data-model-and-flow.md)).
 - **FR2.4** All inventory mutations are single-statement atomic operations per item.
 - **FR2.5** Reservation history is retained for audit (per-row state + timestamps).
 
 ### FR3: Payment Processing
 
 - **FR3.1** Payments are processed through an external gateway using authorization + capture (two-phase).
-- **FR3.2** Every payment operation is idempotent at two layers: client-facing `Idempotency-Key` ([ADR-009](trade-offs.md)) and deterministic gateway keys persisted **before** each gateway call ([key lifecycle](../architecture/payment-orchestration.md#3-gateway-idempotency-key-lifecycle)).
+- **FR3.2** Every payment operation is idempotent at two layers: client-facing `Idempotency-Key` ([ADR-009](architecture-decision-records.md)) and deterministic gateway keys persisted **before** each gateway call ([key lifecycle](../architecture/payment-orchestration.md#3-gateway-idempotency-key-lifecycle)).
 - **FR3.3** A failed or declined payment never yields a confirmed booking; a declined attempt retains the hold and permits up to 3 attempts within the payment window.
 - **FR3.4** Ambiguous gateway outcomes (timeouts) resolve via status query + webhook within a bounded deadline, and a late-discovered authorization is auto-voided — the customer is never charged without a confirmed booking ([resolution procedure](../architecture/payment-orchestration.md#4-ambiguous-outcome-resolution-timeout--unknown-5xx)).
-- **FR3.5** Every money movement is recorded in an append-only double-entry ledger and reconciled daily against the provider's settlement records ([ADR-013](trade-offs.md)).
+- **FR3.5** Every money movement is recorded in an append-only double-entry ledger and reconciled daily against the provider's settlement records ([ADR-013](architecture-decision-records.md)).
 
 ### FR4: Distributed Transaction Orchestration
 
-- **FR4.1** Booking confirmation is coordinated by an orchestrated saga ([ADR-001](trade-offs.md)) with a defined **pivot**: before inventory confirmation, failures compensate backward (void, release, expire); after it, the saga only moves forward (capture retries against the valid authorization).
+- **FR4.1** Booking confirmation is coordinated by an orchestrated saga ([ADR-001](architecture-decision-records.md)) with a defined **pivot**: before inventory confirmation, failures compensate backward (void, release, expire); after it, the saga only moves forward (capture retries against the valid authorization).
 - **FR4.2** Every pre-pivot step has an idempotent compensator; compensation exhaustion dead-letters and pages a human.
 - **FR4.3** Saga state is persisted per transition; crashed sagas are re-driven safely (gateway key dedup + participant state guards).
 - **FR4.4** All saga messaging is at-least-once with consumer-side deduplication — "exactly-once" always means **effectively-once** in this system.
-- **FR4.5** Every state change emits a domain event through the transactional outbox ([ADR-008](trade-offs.md)) — atomically with the state change itself.
+- **FR4.5** Every state change emits a domain event through the transactional outbox ([ADR-008](architecture-decision-records.md)) — atomically with the state change itself.
 
 ### FR5: User Notifications
 
@@ -85,14 +85,14 @@ All numeric targets are authoritative in [capacity-and-slo.md](capacity-and-slo.
 ### NFR1: Performance
 
 - **NFR1.1** Peak front-door throughput: **10,000 requests/second** (flash sale). *(Terminology fixed: this is throughput; peak concurrent in-flight requests ≈ 1,000 by Little's law, pessimistically bounded at 3,000 — see the thread math in capacity-and-slo.md §2.)*
-- **NFR1.2** Hold API (`POST /bookings`): P99 < 300 ms — real, because the hold path contains no gateway call ([ADR-002](trade-offs.md)).
+- **NFR1.2** Hold API (`POST /bookings`): P99 < 300 ms — real, because the hold path contains no gateway call ([ADR-002](architecture-decision-records.md)).
 - **NFR1.3** Inventory reads: P99 < 50 ms. **NFR1.4** Payment enqueue: P99 < 150 ms; end-to-end confirmation P50 ≤ 3 s / P99 ≤ 30 s.
 - **NFR1.5** All services scale horizontally; per-item hold throughput is bounded by the hot-row ceiling and admission-controlled (stated limit, capacity-and-slo.md §2).
 
 ### NFR2: Availability
 
 - **NFR2.1** Per-journey SLOs: browse+hold **99.9 %**; payment confirmation **99.4 % composed** (the 99.5 % gateway SLA dominates and is not hidden inside our number — composition math in capacity-and-slo.md §3).
-- **NFR2.2** No single point of failure among components we operate; the orchestrator executes sagas on all pods (no leader-bound execution, [ADR-005](trade-offs.md)).
+- **NFR2.2** No single point of failure among components we operate; the orchestrator executes sagas on all pods (no leader-bound execution, [ADR-005](architecture-decision-records.md)).
 - **NFR2.3** Health probes gate traffic; graceful shutdown drains in-flight work.
 - **NFR2.4** Zero-downtime deployments with expand/contract schema migrations ([failure-scenarios.md §8](failure-scenarios.md)).
 - **NFR2.5** Degradation is explicit and ordered (shed notifications/analytics → cached browse continues → holds fail fast with `503 + Retry-After`); a database outage degrades the write path but never corrupts state ([degradation ladder](failure-scenarios.md)).
@@ -130,7 +130,7 @@ All numeric targets are authoritative in [capacity-and-slo.md](capacity-and-slo.
 
 ### NFR7: Maintainability
 
-Bounded contexts with single-owner data; versioned APIs ([api-contract.md](api-contract.md)); Flyway migrations, backward-compatible expand/contract only; > 80 % test coverage; decisions recorded as ADRs ([trade-offs.md](trade-offs.md)).
+Bounded contexts with single-owner data; versioned APIs ([api-contract.md](api-contract.md)); Flyway migrations, backward-compatible expand/contract only; > 80 % test coverage; decisions recorded as ADRs ([architecture-decision-records.md](architecture-decision-records.md)).
 
 ---
 
@@ -153,7 +153,7 @@ Bounded contexts with single-owner data; versioned APIs ([api-contract.md](api-c
 
 | Excluded | Reason / boundary |
 |---|---|
-| **Customer-initiated refunds** | Manual admin workflow. **In scope**, by contrast: automated *compensation* voids and refunds — the saga cannot function without them ([ADR-013](trade-offs.md)). This boundary replaces the earlier contradictory "refunds out of scope" blanket. |
+| **Customer-initiated refunds** | Manual admin workflow. **In scope**, by contrast: automated *compensation* voids and refunds — the saga cannot function without them ([ADR-013](architecture-decision-records.md)). This boundary replaces the earlier contradictory "refunds out of scope" blanket. |
 | Cancelling a `CONFIRMED` booking | Requires refund policy machinery → admin-manual in this scope |
 | AuthN/user management | External IdP; system consumes verified JWT claims |
 | ML fraud scoring | Rate limits + hold caps only; roadmap ([future-improvements.md](future-improvements.md)) |
@@ -179,4 +179,4 @@ Failure branches (decline/retry, timeout resolution, expiry interlock, crash rec
 
 ## Related Documents
 
-[capacity-and-slo.md](capacity-and-slo.md) · [assumptions.md](assumptions.md) · [trade-offs.md](trade-offs.md) (ADRs) · [api-contract.md](api-contract.md) · [failure-scenarios.md](failure-scenarios.md) · [high-level.md](../architecture/high-level.md) · [payment-orchestration.md](../architecture/payment-orchestration.md)
+[capacity-and-slo.md](capacity-and-slo.md) · [assumptions.md](assumptions.md) · [architecture-decision-records.md](architecture-decision-records.md) (ADRs) · [api-contract.md](api-contract.md) · [failure-scenarios.md](failure-scenarios.md) · [system-architecture.md](../architecture/system-architecture.md) · [payment-orchestration.md](../architecture/payment-orchestration.md)

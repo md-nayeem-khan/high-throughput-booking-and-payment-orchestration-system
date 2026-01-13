@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This is the deep-dive for the money path: the booking-payment saga (states, pivot, compensation), the gateway idempotency-key lifecycle with its crash-point matrix, ambiguous-outcome resolution, webhook ingestion, the authoritative **timeout hierarchy**, the expiry/saga interlock, and reconciliation + ledger. Decisions referenced: [ADR-001, 005, 007, 008, 009, 012, 013](../docs/trade-offs.md). Numbers referenced: [capacity-and-slo.md](../docs/capacity-and-slo.md).
+This is the deep-dive for the money path: the booking-payment saga (states, pivot, compensation), the gateway idempotency-key lifecycle with its crash-point matrix, ambiguous-outcome resolution, webhook ingestion, the authoritative **timeout hierarchy**, the expiry/saga interlock, and reconciliation + ledger. Decisions referenced: [ADR-001, 005, 007, 008, 009, 012, 013](../docs/architecture-decision-records.md). Numbers referenced: [capacity-and-slo.md](../docs/capacity-and-slo.md).
 
 ---
 
@@ -15,7 +15,7 @@ CREATE UNIQUE INDEX uq_saga_active_booking ON saga_instances (booking_id)
 WHERE status NOT IN ('COMPLETED', 'COMPENSATED', 'AUTH_FAILED');
 ```
 
-A retried `POST /bookings/{id}/payment` while a saga is active is answered from the idempotency layer (ADR-009) or rejected `409`; a new attempt after a declined one creates a new saga (and a new `payments` row → new gateway keys, §3). **Initiation acceptance itself is a CAS on the booking row** (`status = 'PENDING_PAYMENT' AND expires_at > now() AND payment_attempts < 3`) committed atomically with the `StartPaymentSaga` outbox row — since `ConfirmBooking` and expiry CAS the same row, an initiation can never race a concurrent confirmation or expiry into a second live charge ([data-flow.md](data-flow.md#write-path-create-booking--confirmed)).
+A retried `POST /bookings/{id}/payment` while a saga is active is answered from the idempotency layer (ADR-009) or rejected `409`; a new attempt after a declined one creates a new saga (and a new `payments` row → new gateway keys, §3). **Initiation acceptance itself is a CAS on the booking row** (`status = 'PENDING_PAYMENT' AND expires_at > now() AND payment_attempts < 3`) committed atomically with the `StartPaymentSaga` outbox row — since `ConfirmBooking` and expiry CAS the same row, an initiation can never race a concurrent confirmation or expiry into a second live charge ([data-model-and-flow.md](data-model-and-flow.md#write-path-create-booking--confirmed)).
 
 ### Saga state machine
 
@@ -45,7 +45,7 @@ stateDiagram-v2
 
 Saga steps travel as Kafka commands (`saga-commands.<service>`, key = `sagaId`) and replies (`saga-replies`, same key), all via the outbox (ADR-008). All orchestrator pods execute sagas as one consumer group; per-key ordering makes each saga single-threaded without locks (ADR-005). Every state transition is a guarded CAS on `saga_instances.status` — a duplicate or stale reply is a no-op.
 
-**Zero-rows classification law** (binding on every saga participant, defined in [data-flow.md](data-flow.md#inventory-service-schema)): when a step's conditional transition matches zero rows, the handler reads the row's actual state in the same transaction and classifies — **already in the target state ⇒ reply success** (idempotent replay of its own earlier commit); any other state ⇒ reply the specific failure. Sweep re-drives (which carry fresh event ids and therefore bypass `processed_events`) are safe *only because of this law*: a re-issued `ConfirmInventory` or `ConfirmBooking` whose work already committed replies success instead of misreading its own success as "hold gone" and wrongly compensating a paid booking.
+**Zero-rows classification law** (binding on every saga participant, defined in [data-model-and-flow.md](data-model-and-flow.md#inventory-service-schema)): when a step's conditional transition matches zero rows, the handler reads the row's actual state in the same transaction and classifies — **already in the target state ⇒ reply success** (idempotent replay of its own earlier commit); any other state ⇒ reply the specific failure. Sweep re-drives (which carry fresh event ids and therefore bypass `processed_events`) are safe *only because of this law*: a re-issued `ConfirmInventory` or `ConfirmBooking` whose work already committed replies success instead of misreading its own success as "hold gone" and wrongly compensating a paid booking.
 
 ---
 
@@ -58,7 +58,7 @@ Saga steps travel as Kafka commands (`saga-commands.<service>`, key = `sagaId`) 
 | 3 | `ConfirmBooking` → Booking | Booking `PENDING_PAYMENT→CONFIRMED` (CAS) | Only by crash → re-driven by recovery sweep | — (forward-only) |
 | 4 | `CapturePayment` → Payment | Gateway capture; `payments` → `CAPTURED` | Retry-forward schedule §6; horizon → `MANUAL_REVIEW` | Refund (only in the manual/terminal path, ADR-013 ledger records it) |
 
-**Compensation sequence** (entered only pre-pivot, or from `MANUAL_REVIEW` by operator action): `VoidAuthorization` (if auth exists) → `ReleaseHold` (`reserved -= qty`; the command carries a reason — `COMPENSATION`/`USER_CANCELLED` end the reservation `RELEASED`, `EXPIRY` ends it `EXPIRED`, per the transition table in [data-flow.md](data-flow.md)) → booking → `EXPIRED` (reason recorded) or `CANCELLED` (user-initiated). Each compensator: idempotent (state-guarded no-op on replay), retried 3× with backoff (1 s / 5 s / 25 s — the universal consumer policy, [failure-scenarios.md §3.3](../docs/failure-scenarios.md)), then parked on the DLT with a page.
+**Compensation sequence** (entered only pre-pivot, or from `MANUAL_REVIEW` by operator action): `VoidAuthorization` (if auth exists) → `ReleaseHold` (`reserved -= qty`; the command carries a reason — `COMPENSATION`/`USER_CANCELLED` end the reservation `RELEASED`, `EXPIRY` ends it `EXPIRED`, per the transition table in [data-model-and-flow.md](data-model-and-flow.md)) → booking → `EXPIRED` (reason recorded) or `CANCELLED` (user-initiated). Each compensator: idempotent (state-guarded no-op on replay), retried 3× with backoff (1 s / 5 s / 25 s — the universal consumer policy, [failure-scenarios.md §3.3](../docs/failure-scenarios.md)), then parked on the DLT with a page.
 
 **Void vs. refund rule** (fixes the earlier conflation): `AUTHORIZED → VOID` (no money moved; releases the customer's hold), `CAPTURED → REFUND` (money moved; ledger posts a reversal). Compensation refunds/voids are **in scope**; customer-initiated refunds are not (problem-statement.md scope).
 
@@ -135,7 +135,7 @@ The expiry sweep **never releases inventory directly.** It emits `ExpireBookingR
 - **Active saga in `STARTED`/`AUTHORIZING`** → CAS `expiry_requested = true`. The saga runs to its auth outcome (bounded by the 180 s step timeout — this is the *bounded wait*). Then: outcome `AUTHORIZED` + `expiry_requested` → **void, release, `EXPIRED`** (never confirm); outcome failed → release, `EXPIRED`.
 - **Saga at/after the pivot** (`CONFIRMING_INVENTORY`+) → expiry request is ignored; the booking is confirming and `expires_at` is moot.
 
-**User cancel never touches this interlock — it doesn't need one**: cancel is a CAS on the booking row gated by `payment_in_flight = false` ([data-flow.md](data-flow.md#write-path-create-booking--confirmed)), and the flag is `true` for the entire span from initiation-accept to outcome recording — including the pivot-to-`ConfirmBooking` window. A cancel therefore can never strand a post-pivot saga against a `CANCELLED` booking; the user gets `409 PAYMENT_IN_PROGRESS` and cancels after the outcome.
+**User cancel never touches this interlock — it doesn't need one**: cancel is a CAS on the booking row gated by `payment_in_flight = false` ([data-model-and-flow.md](data-model-and-flow.md#write-path-create-booking--confirmed)), and the flag is `true` for the entire span from initiation-accept to outcome recording — including the pivot-to-`ConfirmBooking` window. A cancel therefore can never strand a post-pivot saga against a `CANCELLED` booking; the user gets `409 PAYMENT_IN_PROGRESS` and cancels after the outcome.
 
 Defense in depth: `ConfirmInventory` is only issued when `expiry_requested = false`, **and** the reservation row's own conditional transition (`RESERVED → CONFIRMED`) is the final arbiter — if anything already released the hold, confirm returns zero rows and the saga compensates (void). A late gateway success can therefore cost a void, never a charge without inventory.
 
@@ -143,7 +143,7 @@ Defense in depth: `ConfirmInventory` is only issued when `expiry_requested = fal
 
 ## 6. Capture Policy
 
-Capture runs **after** confirmation, asynchronously, shaped by the gateway budget's priority classes (capacity doc §1: authorize > void > capture > refund). Consequences, stated: revenue capture may lag confirmation by minutes under load (backstop alert: any `CONFIRMED` booking without `CAPTURED` after 24 h pages, and `MANUAL_REVIEW` engages before the 7-day auth expiry). The alternative — capturing synchronously pre-confirmation — was rejected in [ADR-002/ADR-013 discussion](../docs/trade-offs.md): it doubles user-visible latency and couples confirmation to a second gateway round-trip for zero correctness gain.
+Capture runs **after** confirmation, asynchronously, shaped by the gateway budget's priority classes (capacity doc §1: authorize > void > capture > refund). Consequences, stated: revenue capture may lag confirmation by minutes under load (backstop alert: any `CONFIRMED` booking without `CAPTURED` after 24 h pages, and `MANUAL_REVIEW` engages before the 7-day auth expiry). The alternative — capturing synchronously pre-confirmation — was rejected in [ADR-002/ADR-013 discussion](../docs/architecture-decision-records.md): it doubles user-visible latency and couples confirmation to a second gateway round-trip for zero correctness gain.
 
 ---
 
@@ -186,7 +186,7 @@ Daily settlement pull from the gateway (balance-transaction export) → **three-
 
 ### Ledger
 
-Append-only double-entry `ledger_entries` in the Payment Service (DDL: [data-flow.md](data-flow.md)). Postings: on `CAPTURED` — DR `gateway_clearing` / CR `platform_revenue`; on `REFUNDED` — the reverse. Authorizations post nothing (no money has moved). Entries are immutable and balanced per transaction group (`SUM(debits) = SUM(credits)` verified daily); balances are derived, never mutated in place. This gives the audit trail and makes provider reconciliation a set-difference rather than archaeology.
+Append-only double-entry `ledger_entries` in the Payment Service (DDL: [data-model-and-flow.md](data-model-and-flow.md)). Postings: on `CAPTURED` — DR `gateway_clearing` / CR `platform_revenue`; on `REFUNDED` — the reverse. Authorizations post nothing (no money has moved). Entries are immutable and balanced per transaction group (`SUM(debits) = SUM(credits)` verified daily); balances are derived, never mutated in place. This gives the audit trail and makes provider reconciliation a set-difference rather than archaeology.
 
 ---
 

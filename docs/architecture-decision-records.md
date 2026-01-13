@@ -116,7 +116,7 @@ WHERE  item_id = :itemId
 AND    reserved + sold + :qty <= total_capacity;
 ```
 
-Zero rows updated ⇒ sold out ⇒ fail fast. The row lock is held for microseconds; correctness comes from the `WHERE` predicate plus the table CHECK constraint (defense in depth). The full state machine (`reserve`, `confirm`, `release`, `expire` and their column transitions) is specified in [data-flow.md](../architecture/data-flow.md).
+Zero rows updated ⇒ sold out ⇒ fail fast. The row lock is held for microseconds; correctness comes from the `WHERE` predicate plus the table CHECK constraint (defense in depth). The full state machine (`reserve`, `confirm`, `release`, `expire` and their column transitions) is specified in [data-model-and-flow.md](../architecture/data-model-and-flow.md).
 
 `@Version` optimistic locking is retained **only** for low-frequency admin capacity edits, where lost-update protection (not throughput) is the concern.
 
@@ -225,7 +225,7 @@ Publishing an event after a DB commit (dual write) can lose the event on a crash
 
 Every producing service writes domain events and saga messages to a local `outbox` table **in the same transaction** as the state change. The relay is a **ShedLock-guarded singleton loop per service** (any pod can hold the lease; failover is automatic). Each cycle: a short claim transaction marks a batch in `id` order → publish to Kafka with `acks=all` **outside any DB transaction** (the system's no-external-calls-in-transactions rule applies to the relay too) → a short mark-published transaction; publish-then-crash yields re-publish (at-least-once).
 
-Ordering, stated precisely: the singleton preserves per-aggregate publish order in all normal operation, including clean failover. The one pathological case — a lease takeover racing a stalled-but-*alive* old holder — can transiently reorder or duplicate. That is why the system's ordering stance is layered: the singleton makes reordering **rare**; the consumers' CAS state guards and `processed_events` dedup make it **harmless** — no consumer is permitted to depend on delivery order for correctness. Throughput bound, stated: batch 500 / 200 ms poll ≈ 2,500 msg/s per service, above every service's peak demand (capacity-and-slo.md §7). DDL for both tables: data-flow.md.
+Ordering, stated precisely: the singleton preserves per-aggregate publish order in all normal operation, including clean failover. The one pathological case — a lease takeover racing a stalled-but-*alive* old holder — can transiently reorder or duplicate. That is why the system's ordering stance is layered: the singleton makes reordering **rare**; the consumers' CAS state guards and `processed_events` dedup make it **harmless** — no consumer is permitted to depend on delivery order for correctness. Throughput bound, stated: batch 500 / 200 ms poll ≈ 2,500 msg/s per service, above every service's peak demand (capacity-and-slo.md §7). DDL for both tables: data-model-and-flow.md.
 
 The outbox protects against **broker unavailability and the dual-write crash window**. It does not protect against database unavailability — if the DB is down, the state change fails too, which is the correct outcome.
 
@@ -259,7 +259,7 @@ Each service that accepts `Idempotency-Key` owns an `idempotency_keys` table: `U
 - a concurrent duplicate hits the conflict, sees `IN_PROGRESS`, and receives `409` + `Retry-After`;
 - a later duplicate sees `COMPLETED` and receives the stored response verbatim;
 - same key with a different request hash ⇒ `422`;
-- **crashed-original liveness**: an `IN_PROGRESS` row older than its 60 s lease is taken over by the next retry, which re-executes using the *stored* resource id. Takeover is exactly-once even if the original turns out to be alive (GC pause, network stall) because both executions converge on the same id against a uniqueness fence: booking PK / reservation `booking_id` for creation, and the initiation CAS's `payment_id IS DISTINCT FROM :new` guard for payment initiation (data-flow.md) — whichever commits first wins; the other classifies as already-done and returns the stored response. Without the lease, a crash mid-request would `409` the client forever.
+- **crashed-original liveness**: an `IN_PROGRESS` row older than its 60 s lease is taken over by the next retry, which re-executes using the *stored* resource id. Takeover is exactly-once even if the original turns out to be alive (GC pause, network stall) because both executions converge on the same id against a uniqueness fence: booking PK / reservation `booking_id` for creation, and the initiation CAS's `payment_id IS DISTINCT FROM :new` guard for payment initiation (data-model-and-flow.md) — whichever commits first wins; the other classifies as already-done and returns the stored response. Without the lease, a crash mid-request would `409` the client forever.
 
 Redis becomes a read-through cache of `COMPLETED` responses only — a performance layer whose total loss costs latency, never correctness. Keys are scoped **per user**; rows purged after 7 days. Full semantics: api-contract.md.
 
@@ -333,7 +333,7 @@ The previous reconciliation query JOINed `bookings` and `payments` — tables in
 
 - **Internal**: a reconciliation module (in the Orchestration Service) consumes lifecycle events from all topics into its own read store; hourly orphan detection (payments without confirmed bookings, holds without bookings), daily full sweep. No cross-database queries — ever.
 - **Provider**: daily settlement pull from the gateway (balance-transactions API), three-way match: `payments` ↔ `payment_transactions` ↔ gateway records. Breaks produce a report, auto-heal for known patterns (e.g., missed capture webhook ⇒ re-query status), ops queue for the rest.
-- **Ledger**: Payment Service maintains append-only double-entry `ledger_entries` (customer funds, platform revenue, gateway clearing). Every authorize/capture/void/refund posts balanced entries. Balances are derivable, never stored-and-mutated. DDL: data-flow.md.
+- **Ledger**: Payment Service maintains append-only double-entry `ledger_entries` (customer funds, platform revenue, gateway clearing). Every authorize/capture/void/refund posts balanced entries. Balances are derivable, never stored-and-mutated. DDL: data-model-and-flow.md.
 
 ### Alternatives Rejected
 

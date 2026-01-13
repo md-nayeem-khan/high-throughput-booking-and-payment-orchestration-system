@@ -26,7 +26,7 @@ Regional cells with home-region routing; inventory remains single-home per item 
 
 ### 1.4 CQRS read models
 
-CDC (Debezium) → Elasticsearch for search/analytics ("hotels in Paris with availability"), replacing replica-served admin queries. Read-model lag 1–3 s, acceptable for its consumers. **Effort**: 6 em. Also the natural moment to swap the outbox poller for Debezium ([ADR-008](trade-offs.md) revisit condition).
+CDC (Debezium) → Elasticsearch for search/analytics ("hotels in Paris with availability"), replacing replica-served admin queries. Read-model lag 1–3 s, acceptable for its consumers. **Effort**: 6 em. Also the natural moment to swap the outbox poller for Debezium ([ADR-008](architecture-decision-records.md) revisit condition).
 
 ---
 
@@ -78,11 +78,11 @@ k6/Gatling scenarios (baseline 1 k req/s, spike 0→10 k, flash-sale funnel) on 
 
 ### 4.3 Virtual threads (Loom) adoption
 
-Revisit [ADR-003](trade-offs.md) on Java 21 LTS maturity: virtual threads would let the payment workers' blocking gateway calls scale without bulkhead sizing. Low risk, contained change. **Effort**: 1 em.
+Revisit [ADR-003](architecture-decision-records.md) on Java 21 LTS maturity: virtual threads would let the payment workers' blocking gateway calls scale without bulkhead sizing. Low risk, contained change. **Effort**: 1 em.
 
 ### 4.4 Temporal migration evaluation
 
-Per [ADR-010](trade-offs.md)'s honest caveat: when the custom orchestrator's showcase purpose is served, evaluate migrating saga execution to Temporal (durable timers, replay testing, versioned workflows for free). **Effort**: spike 1 em, migration 6 em if adopted.
+Per [ADR-010](architecture-decision-records.md)'s honest caveat: when the custom orchestrator's showcase purpose is served, evaluate migrating saga execution to Temporal (durable timers, replay testing, versioned workflows for free). **Effort**: spike 1 em, migration 6 em if adopted.
 
 ---
 
@@ -107,4 +107,4 @@ Per [ADR-010](trade-offs.md)'s honest caveat: when the custom orchestrator's sho
 
 ## Related Documents
 
-[problem-statement.md](problem-statement.md) · [capacity-and-slo.md](capacity-and-slo.md) · [trade-offs.md](trade-offs.md) · [failure-scenarios.md](failure-scenarios.md)
+[problem-statement.md](problem-statement.md) · [capacity-and-slo.md](capacity-and-slo.md) · [architecture-decision-records.md](architecture-decision-records.md) · [failure-scenarios.md](failure-scenarios.md)

@@ -1,8 +1,8 @@
-# High-Level Architecture
+# System Architecture
 
 ## Overview
 
-Service topology, responsibilities, and communication patterns. Decisions are recorded as ADRs in [trade-offs.md](../docs/trade-offs.md); all numbers (traffic, pods, pools, storage, SLOs) are authoritative in [capacity-and-slo.md](../docs/capacity-and-slo.md).
+Service topology, responsibilities, and communication patterns. Decisions are recorded as ADRs in [architecture-decision-records.md](../docs/architecture-decision-records.md); all numbers (traffic, pods, pools, storage, SLOs) are authoritative in [capacity-and-slo.md](../docs/capacity-and-slo.md).
 
 ---
 
@@ -62,20 +62,20 @@ flowchart TB
 
 ## Service Responsibilities
 
-### Spring Cloud Gateway ([ADR-011](../docs/trade-offs.md))
+### Spring Cloud Gateway ([ADR-011](../docs/architecture-decision-records.md))
 
 Single entry point: JWT validation (JWKS cached — IdP outage doesn't block API calls), RBAC by claims, rate limiting (per-user/per-IP, Redis token bucket, fail-open with alert), **per-item flash-sale admission control** (capacity doc §2), `Idempotency-Key` presence enforcement, routing. Stateless; 5–10 pods.
 
 ### Booking Service
 
-- **Hold path** (`POST /bookings`): idempotency gate → REST reserve call to Inventory (outside any DB transaction — [transaction boundaries](data-flow.md#write-path-create-booking--confirmed)) → booking `PENDING_PAYMENT` + outbox, all local ACID.
+- **Hold path** (`POST /bookings`): idempotency gate → REST reserve call to Inventory (outside any DB transaction — [transaction boundaries](data-model-and-flow.md#write-path-create-booking--confirmed)) → booking `PENDING_PAYMENT` + outbox, all local ACID.
 - Payment initiation (`202` + `StartPaymentSaga` via outbox), status reads (Redis projection / primary), history (cursor pagination), cancel (CAS-guarded).
 - **Expiry sweep** (ShedLock, 30 s): emits `ExpireBookingRequested` — never touches inventory directly ([interlock](payment-orchestration.md#5-timeout-hierarchy-and-the-expiry-interlock)).
 - Owns: `bookings`, `booking_history`, `idempotency_keys`, `outbox`, `processed_events`.
 
 ### Inventory Service
 
-- Reserve/confirm/release/expire as **single-statement conditional UPDATEs** with the in-database invariant `reserved + sold ≤ total_capacity` ([ADR-004](../docs/trade-offs.md), [state table](data-flow.md#inventory-state-transitions-the-authoritative-table--adr-004)); saga participant via `saga-commands.inventory`.
+- Reserve/confirm/release/expire as **single-statement conditional UPDATEs** with the in-database invariant `reserved + sold ≤ total_capacity` ([ADR-004](../docs/architecture-decision-records.md), [state table](data-model-and-flow.md#inventory-state-transitions-the-authoritative-table--adr-004)); saga participant via `saga-commands.inventory`.
 - Reservation-leak sweep (ShedLock) routes through the same expiry interlock.
 - Admin capacity edits via optimistic lock. Advisory availability reads via Redis write-through cache.
 
@@ -84,12 +84,12 @@ Single entry point: JWT validation (JWKS cached — IdP outage doesn't block API
 - Gateway adapter: **record-then-call** with deterministic idempotency keys ([lifecycle + crash matrix](payment-orchestration.md#3-gateway-idempotency-key-lifecycle)), client-side budget limiter 90 req/s with priority classes, circuit breaker, bulkhead worker pool.
 - Ambiguous-outcome resolution (status query vs. webhook race, CAS-settled).
 - **Webhook ingestion**: HMAC verification, event-id dedup, stale-transition no-ops ([design](payment-orchestration.md#7-webhook-ingestion)).
-- **Append-only double-entry ledger**; posts on capture/refund ([ADR-013](../docs/trade-offs.md)).
+- **Append-only double-entry ledger**; posts on capture/refund ([ADR-013](../docs/architecture-decision-records.md)).
 - Owns: `payments`, `payment_transactions`, `ledger_entries`, `webhook_events`, `idempotency_keys`.
 
 ### Orchestration Service
 
-- Saga executor — **all pods consume** `saga-replies`/command outcomes as one consumer group, partitioned by `sagaId` ([ADR-005](../docs/trade-offs.md)); per-key ordering makes each saga single-threaded. No leader-bound execution.
+- Saga executor — **all pods consume** `saga-replies`/command outcomes as one consumer group, partitioned by `sagaId` ([ADR-005](../docs/architecture-decision-records.md)); per-key ordering makes each saga single-threaded. No leader-bound execution.
 - ShedLock-guarded sweeps: saga recovery (5 min re-drive / 15 min page), expiry-interlock processing, reconciliation schedules.
 - **Reconciliation module**: event-fed read store, hourly orphan sweeps, daily provider settlement three-way match ([§8](payment-orchestration.md#8-reconciliation-and-ledger)).
 - Admin saga tooling (inspect / force-retry / force-compensate pre-pivot).
@@ -104,19 +104,19 @@ Consumes `notification-requests`; email/SMS via provider adapters with retry + D
 
 | Interaction | Pattern | Why |
 |---|---|---|
-| Client → services | REST via gateway | Immediate answers for hold/status; `202` + poll for payment ([ADR-002](../docs/trade-offs.md)) |
+| Client → services | REST via gateway | Immediate answers for hold/status; `202` + poll for payment ([ADR-002](../docs/architecture-decision-records.md)) |
 | Booking → Inventory (reserve, availability) | Synchronous REST (2 s timeout, circuit breaker) | Query-class call needed before responding `201` |
-| Saga steps & compensation | **Kafka commands/replies via outbox** | Durable, retryable, horizontally executed ([ADR-005/008](../docs/trade-offs.md)) — compensation is async, consistently (former REST-vs-event drift resolved) |
+| Saga steps & compensation | **Kafka commands/replies via outbox** | Durable, retryable, horizontally executed ([ADR-005/008](../docs/architecture-decision-records.md)) — compensation is async, consistently (former REST-vs-event drift resolved) |
 | Domain events → Notification/Recon | Kafka, at-least-once + dedup | Decoupled, replayable |
 | Gateway webhooks → Payment | HTTPS + HMAC | Provider push; unordered by assumption |
 
-**Delivery semantics, once**: at-least-once everywhere; effectively-once via `processed_events` + CAS guards ([data-flow.md](data-flow.md)). Ordering per partition key only.
+**Delivery semantics, once**: at-least-once everywhere; effectively-once via `processed_events` + CAS guards ([data-model-and-flow.md](data-model-and-flow.md)). Ordering per partition key only.
 
 ---
 
 ## Data Architecture
 
-Database-per-service (ownership table and all DDL: [data-flow.md](data-flow.md)). Money-path DBs run synchronous standbys (RPO 0); every service connects through PgBouncer with the pool arithmetic in [capacity-and-slo.md §7](../docs/capacity-and-slo.md). Storage projections and retention: capacity doc §6 *(the sizing table formerly here disagreed with the data-flow projections by ~3 orders of magnitude; there is now exactly one model)*.
+Database-per-service (ownership table and all DDL: [data-model-and-flow.md](data-model-and-flow.md)). Money-path DBs run synchronous standbys (RPO 0); every service connects through PgBouncer with the pool arithmetic in [capacity-and-slo.md §7](../docs/capacity-and-slo.md). Storage projections and retention: capacity doc §6 *(the sizing table formerly here disagreed with the data-flow projections by ~3 orders of magnitude; there is now exactly one model)*.
 
 Caching (inventory advisory cache, status projection, RYW-by-primary-routing, stampede protection): defined once in [capacity-and-slo.md §5](../docs/capacity-and-slo.md).
 
@@ -168,4 +168,4 @@ Kubernetes, namespace `booking-system`. Stateless deployments per service (pod c
 
 ## Related Documents
 
-[trade-offs.md (ADRs)](../docs/trade-offs.md) · [capacity-and-slo.md](../docs/capacity-and-slo.md) · [payment-orchestration.md](payment-orchestration.md) · [sequence-diagrams.md](sequence-diagrams.md) · [data-flow.md](data-flow.md) · [api-contract.md](../docs/api-contract.md) · [failure-scenarios.md](../docs/failure-scenarios.md)
+[architecture-decision-records.md](../docs/architecture-decision-records.md) · [capacity-and-slo.md](../docs/capacity-and-slo.md) · [payment-orchestration.md](payment-orchestration.md) · [sequence-diagrams.md](sequence-diagrams.md) · [data-model-and-flow.md](data-model-and-flow.md) · [api-contract.md](../docs/api-contract.md) · [failure-scenarios.md](../docs/failure-scenarios.md)
