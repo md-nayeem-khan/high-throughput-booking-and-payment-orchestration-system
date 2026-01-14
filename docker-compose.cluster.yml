@@ -1,0 +1,267 @@
+# Opt-in Kafka and Redis clusters, for failover and partitioning behaviour that the single-node
+# docker-compose.yml cannot show. It has its own project name, ports and volumes, so both can run.
+# PostgreSQL and the observability stack stay in docker-compose.yml.
+#
+#   docker compose -f docker-compose.cluster.yml up -d --wait
+#
+# Then start services with SPRING_PROFILES_ACTIVE=cluster.
+name: booking-platform-cluster
+
+x-kafka: &kafka
+  image: confluentinc/cp-kafka:7.6.1 # Apache Kafka 3.6, KRaft (ADR-006)
+  healthcheck:
+    # A port check: the Kafka CLI starts a JVM, too heavy to repeat on three brokers. The
+    # listener only accepts connections once the broker has joined the cluster.
+    test: ["CMD", "bash", "-c", ": </dev/tcp/localhost/9092"]
+    interval: 5s
+    timeout: 5s
+    retries: 60
+  mem_limit: 768m
+  restart: unless-stopped
+
+x-kafka-environment: &kafka-environment
+  CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+  KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,HOST://0.0.0.0:19092
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  # Topics are created by kafka-init; a typo must fail instead of creating a topic
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_NUM_PARTITIONS: 12
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_LOG_RETENTION_HOURS: 168
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+
+x-redis: &redis
+  image: redis:7.2-alpine
+  # Each node listens on the same port inside and outside, so the port it announces works for
+  # both. Nodes reach each other by fixed IP; clients are told to use the announced hostname.
+  entrypoint:
+    - sh
+    - -c
+    - >-
+      exec docker-entrypoint.sh redis-server
+      --port "$$REDIS_PORT"
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --cluster-announce-ip "$$REDIS_NODE_IP"
+      --cluster-announce-hostname "$$REDIS_ANNOUNCE_HOST"
+      --cluster-preferred-endpoint-type hostname
+      --appendonly yes
+      --appendfsync everysec
+      --save "900 1 300 10 60 10000"
+      --maxmemory 128mb
+      --maxmemory-policy allkeys-lru
+  healthcheck:
+    test: ["CMD-SHELL", "redis-cli -p \"$$REDIS_PORT\" ping"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+  mem_limit: 192m
+  restart: unless-stopped
+
+services:
+  kafka-1:
+    <<: *kafka
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,HOST://localhost:${KAFKA_CLUSTER_PORT_1:-29092}
+    ports:
+      - "127.0.0.1:${KAFKA_CLUSTER_PORT_1:-29092}:19092"
+    volumes:
+      - kafka-1-data:/var/lib/kafka/data
+
+  kafka-2:
+    <<: *kafka
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,HOST://localhost:${KAFKA_CLUSTER_PORT_2:-29093}
+    ports:
+      - "127.0.0.1:${KAFKA_CLUSTER_PORT_2:-29093}:19092"
+    volumes:
+      - kafka-2-data:/var/lib/kafka/data
+
+  kafka-3:
+    <<: *kafka
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,HOST://localhost:${KAFKA_CLUSTER_PORT_3:-29094}
+    ports:
+      - "127.0.0.1:${KAFKA_CLUSTER_PORT_3:-29094}:19092"
+    volumes:
+      - kafka-3-data:/var/lib/kafka/data
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    entrypoint: ["bash", "/scripts/create-topics.sh"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+    volumes:
+      - ./infrastructure/kafka/create-topics.sh:/scripts/create-topics.sh:ro
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.6.1
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      # Not needed by the registry: `up --wait` fails on a one-shot container that exits,
+      # unless another service declares that it waits for its completion
+      redis-init:
+        condition: service_completed_successfully
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx256m
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 3
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: backward
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+    ports:
+      - "127.0.0.1:${SCHEMA_REGISTRY_CLUSTER_PORT:-28081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/subjects"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    restart: unless-stopped
+
+  redis-1:
+    <<: *redis
+    environment:
+      REDIS_PORT: 17001
+      REDIS_NODE_IP: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.11
+      REDIS_ANNOUNCE_HOST: ${REDIS_CLUSTER_ANNOUNCE_HOST:-localhost}
+    ports:
+      - "127.0.0.1:17001:17001"
+    volumes:
+      - redis-1-data:/data
+    networks:
+      default:
+        ipv4_address: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.11
+
+  redis-2:
+    <<: *redis
+    environment:
+      REDIS_PORT: 17002
+      REDIS_NODE_IP: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.12
+      REDIS_ANNOUNCE_HOST: ${REDIS_CLUSTER_ANNOUNCE_HOST:-localhost}
+    ports:
+      - "127.0.0.1:17002:17002"
+    volumes:
+      - redis-2-data:/data
+    networks:
+      default:
+        ipv4_address: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.12
+
+  redis-3:
+    <<: *redis
+    environment:
+      REDIS_PORT: 17003
+      REDIS_NODE_IP: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.13
+      REDIS_ANNOUNCE_HOST: ${REDIS_CLUSTER_ANNOUNCE_HOST:-localhost}
+    ports:
+      - "127.0.0.1:17003:17003"
+    volumes:
+      - redis-3-data:/data
+    networks:
+      default:
+        ipv4_address: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.13
+
+  redis-4:
+    <<: *redis
+    environment:
+      REDIS_PORT: 17004
+      REDIS_NODE_IP: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.14
+      REDIS_ANNOUNCE_HOST: ${REDIS_CLUSTER_ANNOUNCE_HOST:-localhost}
+    ports:
+      - "127.0.0.1:17004:17004"
+    volumes:
+      - redis-4-data:/data
+    networks:
+      default:
+        ipv4_address: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.14
+
+  redis-5:
+    <<: *redis
+    environment:
+      REDIS_PORT: 17005
+      REDIS_NODE_IP: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.15
+      REDIS_ANNOUNCE_HOST: ${REDIS_CLUSTER_ANNOUNCE_HOST:-localhost}
+    ports:
+      - "127.0.0.1:17005:17005"
+    volumes:
+      - redis-5-data:/data
+    networks:
+      default:
+        ipv4_address: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.15
+
+  redis-6:
+    <<: *redis
+    environment:
+      REDIS_PORT: 17006
+      REDIS_NODE_IP: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.16
+      REDIS_ANNOUNCE_HOST: ${REDIS_CLUSTER_ANNOUNCE_HOST:-localhost}
+    ports:
+      - "127.0.0.1:17006:17006"
+    volumes:
+      - redis-6-data:/data
+    networks:
+      default:
+        ipv4_address: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.16
+
+  redis-init:
+    image: redis:7.2-alpine
+    depends_on:
+      redis-1:
+        condition: service_healthy
+      redis-2:
+        condition: service_healthy
+      redis-3:
+        condition: service_healthy
+      redis-4:
+        condition: service_healthy
+      redis-5:
+        condition: service_healthy
+      redis-6:
+        condition: service_healthy
+    entrypoint: ["sh", "/scripts/create-cluster.sh"]
+    environment:
+      SUBNET_PREFIX: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}
+    volumes:
+      - ./infrastructure/redis/create-cluster.sh:/scripts/create-cluster.sh:ro
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.0/24
+          # Keeps containers without a fixed address away from the Redis addresses
+          ip_range: ${REDIS_CLUSTER_SUBNET_PREFIX:-10.89.57}.128/25
+
+volumes:
+  kafka-1-data:
+  kafka-2-data:
+  kafka-3-data:
+  redis-1-data:
+  redis-2-data:
+  redis-3-data:
+  redis-4-data:
+  redis-5-data:
+  redis-6-data:

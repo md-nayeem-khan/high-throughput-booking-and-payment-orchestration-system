@@ -80,6 +80,22 @@ curl http://localhost:8001/actuator/health
 
 **Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
 
+**Kafka and Redis clusters** (opt-in). [docker-compose.cluster.yml](docker-compose.cluster.yml) is for behaviour a single node cannot show, such as broker loss and failover. It needs about 2 GB of memory for Docker on top of anything else running, and can run beside the single-node stack.
+
+```bash
+docker compose up -d --wait postgres                        # the cluster file has no database
+docker compose -f docker-compose.cluster.yml up -d --wait   # several minutes on a small machine
+SPRING_PROFILES_ACTIVE=cluster java -jar services/booking-service/target/booking-service-1.0.0-SNAPSHOT.jar
+```
+
+| Component | Setup | Host ports |
+|---|---|---|
+| Kafka | 3 brokers, each also a KRaft controller (no ZooKeeper, [ADR-006](docs/architecture-decision-records.md)) | 29092–29094 |
+| Schema Registry | `BACKWARD` compatibility | 28081 |
+| Redis 7.2 | 3 masters with 1 replica each; AOF every second plus RDB snapshots; 128 MB per node with `allkeys-lru` | 17001–17006 |
+
+The [topics](architecture/data-model-and-flow.md#kafka-topics-and-event-schemas) and their `.DLT` topics are created with 12 partitions, replication factor 3, `min.insync.replicas` 2 and 7-day retention. Automatic topic creation is off. All brokers and Redis nodes share one machine, so this shows failover behaviour, not capacity or real fault isolation.
+
 **API gateway.** It serves the API on port 8000, and health and metrics on management port 8010. It validates tokens against an external identity provider, so it needs to know one to start; the repo does not include one yet ([#24](https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/issues/24)).
 
 | Variable | Default | Purpose |
@@ -91,6 +107,7 @@ curl http://localhost:8001/actuator/health
 | `TRUSTED_PROXIES` | 0 | Number of proxies in front that append to `X-Forwarded-For`. If it is wrong, per-IP limits apply to a proxy or to a forged address |
 | `BOOKING_SERVICE_URI` etc. | `localhost` | Service addresses. For several instances, extend the lists in [application.yml](services/api-gateway/src/main/resources/application.yml); unhealthy instances are skipped |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, 16379 | Rate-limit buckets |
+| `REDIS_CLUSTER_NODES` | `localhost:17001` … `17006` | Replaces the two above under the `cluster` profile |
 
 Use `/actuator/health/readiness` for probes. `/actuator/health` also reports Redis, and the gateway keeps serving without it.
 

@@ -1,5 +1,5 @@
 # Local development infrastructure. Services run on the host (see README).
-# Single-node by design: the Kafka and Redis clusters are a separate concern.
+# Single-node by design: docker-compose.cluster.yml has the Kafka and Redis clusters.
 # Host ports avoid the usual defaults; override them through .env (see .env.example).
 name: booking-platform
 

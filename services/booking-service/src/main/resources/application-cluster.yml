@@ -1,0 +1,7 @@
+# For docker-compose.cluster.yml
+spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    producer:
+      # With min.insync.replicas=2, an acknowledged message survives the loss of a broker
+      acks: all
