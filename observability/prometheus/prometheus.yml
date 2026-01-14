@@ -11,11 +11,11 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:9090']
 
-  # API Gateway
+  # API Gateway (management port; the public port does not serve metrics)
   - job_name: 'api-gateway'
     metrics_path: '/actuator/prometheus'
     static_configs:
-      - targets: ['host.docker.internal:8000']
+      - targets: ['host.docker.internal:8010']
     relabel_configs:
       - source_labels: [__address__]
         target_label: instance

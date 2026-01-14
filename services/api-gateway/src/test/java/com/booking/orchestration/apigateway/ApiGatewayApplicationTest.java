@@ -8,7 +8,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.route.RouteLocator;
 
-@SpringBootTest
+@SpringBootTest(
+    properties = {"JWT_JWK_SET_URI=http://localhost/jwks", "JWT_ISSUER=http://localhost"})
 class ApiGatewayApplicationTest {
 
   @Autowired private RouteLocator routes;
@@ -17,6 +18,10 @@ class ApiGatewayApplicationTest {
   void loadsConfiguredRoutes() {
     assertThat(routes.getRoutes().map(Route::getId).collectList().block())
         .containsExactlyInAnyOrder(
-            "booking-service", "inventory-service", "payment-service", "orchestration-service");
+            "booking-service",
+            "inventory-service",
+            "payment-service",
+            "payment-webhooks",
+            "orchestration-service");
   }
 }

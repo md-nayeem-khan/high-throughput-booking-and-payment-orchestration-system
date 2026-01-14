@@ -1,0 +1,100 @@
+package com.booking.orchestration.apigateway.config;
+
+import java.time.Duration;
+
+import org.springframework.boot.actuate.autoconfigure.security.reactive.EndpointRequest;
+import org.springframework.boot.autoconfigure.security.oauth2.resource.reactive.JwkSetUriReactiveJwtDecoderBuilderCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.config.web.server.ServerHttpSecurity.CorsSpec;
+import org.springframework.security.config.web.server.ServerHttpSecurity.CsrfSpec;
+import org.springframework.security.config.web.server.ServerHttpSecurity.FormLoginSpec;
+import org.springframework.security.config.web.server.ServerHttpSecurity.HttpBasicSpec;
+import org.springframework.security.config.web.server.ServerHttpSecurity.LogoutSpec;
+import org.springframework.security.config.web.server.ServerHttpSecurity.RequestCacheSpec;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
+import org.springframework.util.StringUtils;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import com.booking.orchestration.apigateway.error.ApiErrorWriter;
+import com.booking.orchestration.apigateway.error.ErrorCode;
+import com.booking.orchestration.apigateway.filter.WebhookRequests;
+
+import io.netty.channel.ChannelOption;
+import reactor.netty.http.client.HttpClient;
+
+/** Stateless bearer-token security. */
+@Configuration
+class SecurityConfig {
+
+  private static final Duration IDENTITY_PROVIDER_TIMEOUT = Duration.ofSeconds(2);
+
+  @Bean
+  SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, ApiErrorWriter errors) {
+    ServerAuthenticationEntryPoint unauthenticated =
+        (exchange, e) -> {
+          var invalidToken = e instanceof OAuth2AuthenticationException;
+          exchange
+              .getResponse()
+              .getHeaders()
+              .set(
+                  HttpHeaders.WWW_AUTHENTICATE,
+                  invalidToken ? "Bearer error=\"invalid_token\"" : "Bearer");
+          return errors.write(
+              exchange,
+              ErrorCode.UNAUTHENTICATED,
+              invalidToken
+                  ? "The bearer token is invalid or expired."
+                  : "A bearer token is required.");
+        };
+
+    return http.csrf(CsrfSpec::disable) // no cookies, so nothing to forge
+        .cors(CorsSpec::disable) // handled earlier, by CorsConfig
+        .httpBasic(HttpBasicSpec::disable)
+        .formLogin(FormLoginSpec::disable)
+        .logout(LogoutSpec::disable)
+        .requestCache(RequestCacheSpec::disable)
+        .authorizeExchange(
+            exchanges ->
+                exchanges
+                    .matchers(EndpointRequest.toAnyEndpoint()) // only matches the management port
+                    .permitAll()
+                    .matchers(WebhookRequests.MATCHER) // the payment service verifies their HMAC
+                    .permitAll()
+                    .anyExchange()
+                    .authenticated())
+        .exceptionHandling(handling -> handling.authenticationEntryPoint(unauthenticated))
+        .oauth2ResourceServer(
+            server ->
+                server.authenticationEntryPoint(unauthenticated).jwt(Customizer.withDefaults()))
+        .build();
+  }
+
+  /** The subject is the user id, for the services and for the per-user rate limit. */
+  @Bean
+  OAuth2TokenValidator<Jwt> subjectValidator() {
+    return new JwtClaimValidator<String>(JwtClaimNames.SUB, StringUtils::hasText);
+  }
+
+  @Bean
+  JwkSetUriReactiveJwtDecoderBuilderCustomizer jwkSetTimeout() {
+    var client =
+        HttpClient.create()
+            .option(
+                ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) IDENTITY_PROVIDER_TIMEOUT.toMillis())
+            .responseTimeout(IDENTITY_PROVIDER_TIMEOUT);
+    var webClient =
+        WebClient.builder().clientConnector(new ReactorClientHttpConnector(client)).build();
+    return builder -> builder.webClient(webClient);
+  }
+}

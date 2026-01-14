@@ -80,6 +80,20 @@ curl http://localhost:8001/actuator/health
 
 **Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
 
+**API gateway.** It serves the API on port 8000, and health and metrics on management port 8010. It validates tokens against an external identity provider, so it needs to know one to start; the repo does not include one yet ([#24](https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/issues/24)).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JWT_JWK_SET_URI` | required | Where to fetch the provider's signing keys |
+| `JWT_ISSUER` | required | Expected `iss` claim |
+| `JWT_AUDIENCE` | not checked | Expected `aud` claim; set it if the provider also serves other applications |
+| `CORS_ALLOWED_ORIGINS` | none | Comma-separated browser origins |
+| `TRUSTED_PROXIES` | 0 | Number of proxies in front that append to `X-Forwarded-For`. If it is wrong, per-IP limits apply to a proxy or to a forged address |
+| `BOOKING_SERVICE_URI` etc. | `localhost` | Service addresses. For several instances, extend the lists in [application.yml](services/api-gateway/src/main/resources/application.yml); unhealthy instances are skipped |
+| `REDIS_HOST`, `REDIS_PORT` | `localhost`, 16379 | Rate-limit buckets |
+
+Use `/actuator/health/readiness` for probes. `/actuator/health` also reports Redis, and the gateway keeps serving without it.
+
 **Quality gates**, all enforced by `./mvnw verify`:
 
 | Gate | Fails when | Fix or inspect |
@@ -88,7 +102,7 @@ curl http://localhost:8001/actuator/health
 | SpotBugs + FindSecBugs | Any finding outside [config/spotbugs/exclude.xml](config/spotbugs/exclude.xml) | `target/spotbugsXml.xml` |
 | JaCoCo | A package is below 80 % line or 75 % branch coverage, unit and integration tests combined | `target/site/jacoco/index.html` |
 
-`*Test` classes are unit tests. `*IT` classes are integration tests that start their own PostgreSQL through Testcontainers, so they need Docker but not the Compose stack.
+`*Test` classes are unit tests. `*IT` classes are integration tests that start their own PostgreSQL or Redis through Testcontainers, so they need Docker but not the Compose stack.
 
 ---
 
@@ -104,7 +118,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## Design Targets
 
-*(Targets, not measured benchmarks — the services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
+*(Targets, not measured benchmarks — apart from the gateway, the services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
 
 | Metric | Target | Defined in |
 |---|---|---|
@@ -138,7 +152,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## How to Read This Design
 
-The design came first: the services under [services/](services/) are runnable skeletons, and business logic is tracked in the GitHub issues. Suggested reading order:
+The design came first: the services under [services/](services/) are runnable skeletons apart from the API gateway, and business logic is tracked in the GitHub issues. Suggested reading order:
 
 1. [Problem Statement](docs/problem-statement.md) — requirements, scope, success metrics
 2. [System Architecture](architecture/system-architecture.md) — topology and service responsibilities

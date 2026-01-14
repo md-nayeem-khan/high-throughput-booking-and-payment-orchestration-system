@@ -194,6 +194,14 @@ expr: redis_up == 0
 severity: critical
 ```
 
+The gateway counts every request it lets through without a working limiter, whatever the cause. After repeated failures a circuit breaker skips Redis altogether, so an outage does not add latency to each request.
+
+```yaml
+alert: RateLimitingFailedOpen
+expr: sum(rate(gateway_rate_limit_requests_total{outcome="error"}[1m])) > 0
+severity: critical
+```
+
 ### 4.4 Read-replica lag
 
 **Impact**: history/admin reads go stale; user-facing correctness is unaffected because a user's own bookings read from the **primary** and reserve decisions never consult replicas ([capacity-and-slo.md §5](capacity-and-slo.md)).
@@ -297,7 +305,7 @@ Each level is a feature flag, flipped automatically by its trigger metric and ma
 # Pods and health
 kubectl get pods -n booking-system
 kubectl logs -f deployment/orchestration-service --tail=100
-curl http://api-gateway:8080/actuator/health
+curl http://api-gateway:8010/actuator/health
 
 # Postgres: replication + long transactions
 psql -c "SELECT application_name, sync_state, replay_lag FROM pg_stat_replication;"

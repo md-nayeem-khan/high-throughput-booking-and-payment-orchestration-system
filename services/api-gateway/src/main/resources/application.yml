@@ -5,32 +5,113 @@ spring:
     web-application-type: reactive
   data:
     redis:
-      host: localhost
+      host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:16379}
+      # Rate limiting fails open, so a slow Redis may only cost a request this much
+      connect-timeout: 500ms
+      timeout: 500ms
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # No defaults: the gateway must not start without knowing whom to trust
+          jwk-set-uri: ${JWT_JWK_SET_URI}
+          issuer-uri: ${JWT_ISSUER}
+          # Optional; when set, tokens must carry it in `aud`
+          audiences: ${JWT_AUDIENCE:}
   cloud:
     gateway:
+      httpclient:
+        connect-timeout: 1000
+        response-timeout: 10s
       routes:
         - id: booking-service
-          uri: http://localhost:8001
+          uri: lb://booking-service
           predicates:
             - Path=/api/v1/bookings/**
         - id: inventory-service
-          uri: http://localhost:8002
+          uri: lb://inventory-service
           predicates:
             - Path=/api/v1/inventory/**
         - id: payment-service
-          uri: http://localhost:8003
+          uri: lb://payment-service
           predicates:
             - Path=/api/v1/payments/**
+        - id: payment-webhooks
+          uri: lb://payment-service
+          predicates:
+            - Path=/api/v1/payment-webhooks
+            - Method=POST
         - id: orchestration-service
-          uri: http://localhost:8004
+          uri: lb://orchestration-service
           predicates:
             - Path=/api/v1/orchestration/**
+    loadbalancer:
+      # Round-robin over the instances below whose health endpoint answers 200
+      configurations: health-check
+      health-check:
+        interval: 10s
+        path:
+          default: /actuator/health
+    discovery:
+      client:
+        simple:
+          # Add list entries for more instances; on Kubernetes use the Service DNS name
+          instances:
+            booking-service:
+              - uri: ${BOOKING_SERVICE_URI:http://localhost:8001}
+            inventory-service:
+              - uri: ${INVENTORY_SERVICE_URI:http://localhost:8002}
+            payment-service:
+              - uri: ${PAYMENT_SERVICE_URI:http://localhost:8003}
+            orchestration-service:
+              - uri: ${ORCHESTRATION_SERVICE_URI:http://localhost:8004}
+
+gateway:
+  # Proxies in front of the gateway that append to X-Forwarded-For.
+  # 0 ignores the header, because clients can forge it.
+  trusted-proxies: ${TRUSTED_PROXIES:0}
+  cors:
+    # Comma-separated; empty allows no cross-origin calls
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+  rate-limits:
+    user:
+      capacity: 100
+      window: 1m
+    ip:
+      capacity: 10000
+      window: 1m
+    # Per IP, in a bucket of its own so webhooks and user traffic cannot starve each other
+    webhook:
+      capacity: 10000
+      window: 1m
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      # Stops waiting for a Redis that is down; requests pass unlimited meanwhile
+      rate-limiter:
+        # Seconds, not calls: at full load, 20 calls are only a moment
+        sliding-window-type: TIME_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 5s
+        permitted-number-of-calls-in-half-open-state: 3
 
 server:
   port: 8000
+  # Never let X-Forwarded-For replace the peer address; see gateway.trusted-proxies
+  forward-headers-strategy: none
 
 management:
+  server:
+    # Not the public port: metrics must not be reachable through the edge
+    port: ${MANAGEMENT_PORT:8010}
+  endpoint:
+    health:
+      probes:
+        enabled: true
   endpoints:
     web:
       exposure:

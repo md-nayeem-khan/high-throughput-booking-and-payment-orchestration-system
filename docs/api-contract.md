@@ -5,8 +5,8 @@
 - Base path `/api/v1`. **Versioning policy**: URI-versioned; a breaking change mints `/api/v2` and runs alongside `/v1` for a deprecation window (≥ 6 months) announced via `Deprecation` + `Sunset` headers. Additive changes (new optional fields) do not bump the version; clients must ignore unknown fields.
 - JSON request/response, UTF-8. Money is always `{"amountMinor": <long>, "currency": "USD"}` — integer minor units ([ADR-012](architecture-decision-records.md)); no decimals on the wire.
 - AuthN: `Authorization: Bearer <JWT>` validated at the gateway; `userId` derives from the token, never from the body.
-- All mutating endpoints **require** `Idempotency-Key` (128-bit CSPRNG value); the gateway rejects its absence with `400 IDEMPOTENCY_KEY_REQUIRED`.
-- Correlation: clients may send `X-Request-Id`; it is propagated into traces and echoed back.
+- All mutating endpoints except the webhook **require** `Idempotency-Key` (128-bit CSPRNG value); the gateway rejects its absence with `400 IDEMPOTENCY_KEY_REQUIRED`.
+- Correlation: clients may send `X-Request-Id` (up to 64 of `A-Z a-z 0-9 . _ -`; anything else is replaced); it is propagated into traces and echoed back.
 
 ## Error Model (RFC 7807)
 
@@ -41,6 +41,7 @@ All non-2xx responses are `application/problem+json`:
 | `IDEMPOTENCY_KEY_MISMATCH` | 422 | no | Key reused with a different body — client bug |
 | `PAYMENT_DECLINED` | 422 | no (retry with new key/card) | Surfaced via booking status, see below |
 | `RATE_LIMITED` | 429 | yes, after `Retry-After` | Includes `RateLimit-Remaining`, `RateLimit-Reset` |
+| `INTERNAL_ERROR` | 500 | yes | Unexpected failure; retry per the guidance below |
 | `SERVICE_UNAVAILABLE` | 503 | yes, after `Retry-After` | Degradation ladder ([failure-scenarios.md §7](failure-scenarios.md)) |
 
 ## Idempotency Semantics ([ADR-009](architecture-decision-records.md))

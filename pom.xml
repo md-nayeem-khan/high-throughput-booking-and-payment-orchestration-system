@@ -28,7 +28,7 @@
 
     <!-- Spring Boot and Cloud -->
     <spring-boot.version>3.2.12</spring-boot.version>
-    <spring-cloud.version>2023.0.5</spring-cloud.version>
+    <spring-cloud.version>2023.0.6</spring-cloud.version>
 
     <!-- Database -->
     <flyway.version>10.7.1</flyway.version>
