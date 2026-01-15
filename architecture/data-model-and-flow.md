@@ -8,6 +8,8 @@ This document defines data ownership, the authoritative schemas (keys, constrain
 
 ## Data Ownership Model
 
+The executable schema is each service's Flyway migrations (`services/*/src/main/resources/db/migration`). They also add `CHECK` constraints for the enumerated values listed in the column comments below, so a new value needs a migration.
+
 Database-per-service; no service reads another's tables — cross-service data moves via Kafka events (through the outbox, [ADR-008](../docs/architecture-decision-records.md)) or REST queries.
 
 | Service | Owns | Others access via |
@@ -16,7 +18,7 @@ Database-per-service; no service reads another's tables — cross-service data m
 | Inventory | `inventory`, `inventory_reservations`, `outbox`, `processed_events` | REST + events |
 | Payment | `payments`, `payment_transactions`, `ledger_entries`, `webhook_events`, `idempotency_keys`, `outbox`, `processed_events` | Saga commands + events |
 | Orchestration | `saga_instances`, `saga_steps`, `recon_*` (reconciliation read store), `outbox`, `processed_events` | Saga replies + events |
-| Notification | `notifications`, `processed_events` | Events only |
+| Notification | `notifications`, `notification_log`, `processed_events` | Events only |
 
 ---
 
@@ -45,6 +47,19 @@ CREATE TABLE bookings (
 CREATE INDEX idx_bookings_user_created ON bookings (user_id, created_at DESC); -- history listing, cursor pagination
 CREATE INDEX idx_bookings_expiry ON bookings (expires_at) WHERE status = 'PENDING_PAYMENT'; -- expiry sweep
 CREATE INDEX idx_bookings_item ON bookings (inventory_item_id, status); -- per-item admin queries
+```
+
+```sql
+CREATE TABLE booking_history (                    -- append-only, written in the same transaction as the change
+    id              BIGSERIAL   PRIMARY KEY,
+    booking_id      UUID        NOT NULL REFERENCES bookings (id),
+    from_status     VARCHAR(30),                  -- NULL for the row written at creation
+    to_status       VARCHAR(30) NOT NULL,
+    reason          VARCHAR(50),
+    booking_version BIGINT      NOT NULL,         -- bookings.version after the change
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (booking_id, booking_version)
+);
 ```
 
 Booking state machine (all transitions are CAS on `status` + `version`):
@@ -80,7 +95,7 @@ CREATE TABLE outbox (
     id             BIGSERIAL    PRIMARY KEY,          -- publish in id order per aggregate
     event_id       UUID         NOT NULL UNIQUE,
     aggregate_type VARCHAR(50)  NOT NULL,             -- booking | payment | inventory | saga
-    aggregate_id   UUID         NOT NULL,             -- partition key source
+    aggregate_id   VARCHAR(100) NOT NULL,             -- partition key source: a UUID, or an inventory item id
     event_type     VARCHAR(100) NOT NULL,
     topic          VARCHAR(100) NOT NULL,
     payload        JSONB        NOT NULL,
@@ -260,6 +275,44 @@ CREATE TABLE saga_steps (
     issued_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     completed_at  TIMESTAMPTZ,
     UNIQUE (saga_id, step_name, retry_count)
+);
+```
+
+---
+
+## Notification Service Schema
+
+```sql
+CREATE TABLE notifications (                     -- one row per message to deliver
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id   UUID         NOT NULL,            -- source event
+    user_id    VARCHAR(100) NOT NULL,
+    booking_id UUID         NOT NULL,
+    type       VARCHAR(30)  NOT NULL,            -- BOOKING_CONFIRMED, BOOKING_CANCELLED, PAYMENT_FAILED
+    channel    VARCHAR(10)  NOT NULL,            -- EMAIL, SMS
+    recipient  VARCHAR(320) NOT NULL,            -- email address or phone number
+    payload    JSONB        NOT NULL,            -- template variables
+    status     VARCHAR(20)  NOT NULL DEFAULT 'PENDING',  -- PENDING, SENT, FAILED
+    version    BIGINT       NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    sent_at    TIMESTAMPTZ,
+    UNIQUE (event_id, channel)                   -- one message per event and channel
+);
+CREATE INDEX idx_notifications_user_created ON notifications (user_id, created_at DESC);
+CREATE INDEX idx_notifications_booking ON notifications (booking_id);
+CREATE INDEX idx_notifications_pending ON notifications (created_at) WHERE status = 'PENDING';
+
+CREATE TABLE notification_log (                  -- one row per delivery attempt
+    id                  BIGSERIAL    PRIMARY KEY,
+    notification_id     UUID         NOT NULL REFERENCES notifications (id),
+    attempt             SMALLINT     NOT NULL CHECK (attempt > 0),
+    outcome             VARCHAR(20)  NOT NULL,   -- SUCCESS, FAILED
+    provider            VARCHAR(50)  NOT NULL,
+    provider_message_id VARCHAR(255),
+    error_message       VARCHAR(1000),
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    UNIQUE (notification_id, attempt)
 );
 ```
 
