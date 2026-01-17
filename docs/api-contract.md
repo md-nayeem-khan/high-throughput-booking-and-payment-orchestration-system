@@ -38,6 +38,7 @@ All non-2xx responses are `application/problem+json`:
 | `REQUEST_IN_PROGRESS` | 409 | **yes, after `Retry-After`** | Same `Idempotency-Key` still executing (see below) |
 | `PAYMENT_IN_PROGRESS` | 409 | no (poll status instead) | A payment attempt for this booking is live (`payment_in_flight`); wait for its outcome, then retry or cancel |
 | `HOLD_LIMIT_EXCEEDED` | 409 | no | Per-user hold cap (3 active / 1 per item) reached |
+| `PRECONDITION_FAILED` | 412 | no | `If-Match` names another version of the booking; re-fetch it |
 | `IDEMPOTENCY_KEY_MISMATCH` | 422 | no | Key reused with a different body — client bug |
 | `PAYMENT_DECLINED` | 422 | no (retry with new key/card) | Surfaced via booking status, see below |
 | `RATE_LIMITED` | 429 | yes, after `Retry-After` | Includes `RateLimit-Remaining`, `RateLimit-Reset` |
@@ -50,7 +51,8 @@ All non-2xx responses are `application/problem+json`:
 - First request: executes; response stored verbatim.
 - Duplicate while original executes: `409 REQUEST_IN_PROGRESS` + `Retry-After: 2` — the client keeps the *same* key and retries; it will receive the stored response.
 - **Crashed original**: if the in-progress request died, its 60 s lease expires and the next retry with the same key **takes over and completes the operation** (same pre-assigned resource id — still exactly one booking/payment; [ADR-009](architecture-decision-records.md)). Clients therefore just keep retrying per the guidance below; they never get stuck on a dead request.
-- Duplicate after completion: identical stored response (status + body), flagged `Idempotent-Replay: true`.
+- Duplicate after completion: identical stored response (status + body; same JSON, field order may differ), flagged `Idempotent-Replay: true`.
+- Stored outcomes are successes and failures a repeat cannot change (`VALIDATION_FAILED`, `NOT_FOUND`, `SOLD_OUT`, `INVALID_STATE`, `HOLD_LIMIT_EXCEEDED`). After any other failure the same key runs the request again.
 - Same key, different request hash: `422 IDEMPOTENCY_KEY_MISMATCH`.
 
 ## Endpoints
@@ -102,6 +104,13 @@ Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases 
 ### `POST /api/v1/payment-webhooks` — gateway webhooks (not a user API)
 
 HMAC-authenticated ([payment-orchestration.md §7](../architecture/payment-orchestration.md)); JWT-exempt; separate rate-limit class; always `2xx` on accepted-and-deduped, `400` on signature failure, `5xx` only when persistence fails (gateway will redeliver).
+
+### Internal: inventory holds (Booking → Inventory)
+
+Called by the Booking Service with a 2 s timeout. Both are idempotent per `bookingId`. **They are not a user API**: the gateway routes `/api/v1/inventory/**`, so it must be made to refuse these two paths when the Inventory Service is built.
+
+- `POST /api/v1/inventory/{itemId}/reserve` with `{ "bookingId": "…", "quantity": 2 }` · `200 { "unitPrice": {"amountMinor": 12900, "currency": "USD"}, "expiresAt": "…" }` (`unitPrice.amountMinor` > 0) · `409` sold out · `404` unknown item. Repeating it returns the existing hold.
+- `POST /api/v1/inventory/{itemId}/release` with `{ "bookingId": "…", "reason": "USER_CANCELLED|COMPENSATION|EXPIRY" }` · `2xx`, also when there is nothing left to release.
 
 ### Admin (RBAC `ADMIN`/`SUPPORT`, summarized)
 

@@ -8,4 +8,17 @@
   <Match>
     <Bug pattern="EI_EXPOSE_REP2"/>
   </Match>
+  <!-- Only reports that a controller exists -->
+  <Match>
+    <Bug pattern="SPRING_ENDPOINT"/>
+  </Match>
+  <!-- These log only ids and enum values, which cannot carry line breaks -->
+  <Match>
+    <Or>
+      <Class name="com.booking.orchestration.booking.inventory.StubInventoryClient"/>
+      <Class name="com.booking.orchestration.booking.service.BookingService"/>
+      <Class name="com.booking.orchestration.booking.service.ExpirySweep"/>
+    </Or>
+    <Bug pattern="CRLF_INJECTION_LOGS"/>
+  </Match>
 </FindBugsFilter>

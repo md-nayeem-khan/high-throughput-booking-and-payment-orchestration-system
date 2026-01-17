@@ -13,6 +13,7 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
     show-sql: false
@@ -30,8 +31,45 @@ spring:
 server:
   port: 8001
 
+booking:
+  hold-limit:
+    per-user: 3
+    per-item: 1
+  expiry:
+    interval: PT30S
+  inventory:
+    base-url: ${INVENTORY_SERVICE_URI:http://localhost:8002}
+    timeout: 2s
+
 management:
   endpoints:
     web:
       exposure:
         include: health,prometheus,metrics,info
+
+---
+# Whom to trust: the identity provider, with the same variables as the gateway
+spring:
+  config:
+    activate:
+      on-profile: "!dev-token"
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # No defaults: the service must not start without knowing whom to trust
+          jwk-set-uri: ${JWT_JWK_SET_URI}
+          issuer-uri: ${JWT_ISSUER}
+          # Optional; when set, tokens must carry it in `aud`
+          audiences: ${JWT_AUDIENCE:}
+---
+# Local development only: accepts the tokens of infrastructure/dev/dev-token.sh
+spring:
+  config:
+    activate:
+      on-profile: dev-token
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: ${JWT_PUBLIC_KEY_LOCATION:file:target/dev-idp/public.pem}

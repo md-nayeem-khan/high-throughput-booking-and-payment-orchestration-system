@@ -64,9 +64,24 @@ Requires JDK 17 and Docker with Compose v2. Maven comes from the wrapper (`mvnw.
 ```bash
 docker compose up -d --wait                                 # local infrastructure
 ./mvnw verify                                               # build, tests, and all quality gates
-java -jar services/booking-service/target/booking-service-1.0.0-SNAPSHOT.jar
+sh infrastructure/dev/dev-token.sh > /dev/null             # creates the local signing key
+java -jar services/booking-service/target/booking-service-1.0.0-SNAPSHOT.jar \
+  --spring.profiles.active=dev-token,stub-inventory
 curl http://localhost:8001/actuator/health
 ```
+
+The two profiles are for local development only. `dev-token` accepts tokens signed by a local key, and `stub-inventory` stands in for the Inventory Service (every item costs 100.00 USD; the item `sold-out` is sold out). Without `dev-token`, the service needs `JWT_JWK_SET_URI` and `JWT_ISSUER`, like the gateway.
+
+Run these from the repository root, in a POSIX shell (Git Bash on Windows). With the service running, call it as a user of your choice:
+
+```bash
+TOKEN=$(sh infrastructure/dev/dev-token.sh alice)
+curl -i http://localhost:8001/api/v1/bookings \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(date +%s)" \
+  -H "Content-Type: application/json" -d '{"itemId":"concert-1","quantity":2}'
+```
+
+The API is described at http://localhost:8001/swagger-ui.html.
 
 | Module | Port | Database |
 |---|---|---|
@@ -85,7 +100,7 @@ curl http://localhost:8001/actuator/health
 ```bash
 docker compose up -d --wait postgres                        # the cluster file has no database
 docker compose -f docker-compose.cluster.yml up -d --wait   # several minutes on a small machine
-SPRING_PROFILES_ACTIVE=cluster java -jar services/booking-service/target/booking-service-1.0.0-SNAPSHOT.jar
+SPRING_PROFILES_ACTIVE=cluster,dev-token,stub-inventory java -jar services/booking-service/target/booking-service-1.0.0-SNAPSHOT.jar
 ```
 
 | Component | Setup | Host ports |

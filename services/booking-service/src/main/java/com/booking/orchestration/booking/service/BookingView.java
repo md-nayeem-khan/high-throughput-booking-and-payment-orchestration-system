@@ -1,0 +1,48 @@
+package com.booking.orchestration.booking.service;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import com.booking.orchestration.booking.domain.Booking;
+import com.booking.orchestration.booking.domain.BookingStatus;
+import com.booking.orchestration.booking.domain.PaymentStatus;
+import com.booking.orchestration.booking.domain.StatusReason;
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+/** A booking as the API shows it. */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record BookingView(
+    UUID bookingId,
+    BookingStatus status,
+    StatusReason statusReason,
+    String itemId,
+    int quantity,
+    Money amount,
+    Instant expiresAt,
+    Instant createdAt,
+    PaymentStatus paymentStatus,
+    int paymentAttemptsRemaining,
+    Links links) {
+
+  public record Money(long amountMinor, String currency) {}
+
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record Links(String self, String payment) {}
+
+  public static BookingView of(Booking booking) {
+    var self = "/api/v1/bookings/" + booking.getId();
+    var payable = booking.getStatus() == BookingStatus.PENDING_PAYMENT;
+    return new BookingView(
+        booking.getId(),
+        booking.getStatus(),
+        booking.getStatusReason(),
+        booking.getItemId(),
+        booking.getQuantity(),
+        new Money(booking.getAmountMinor(), booking.getCurrency()),
+        booking.getExpiresAt(),
+        booking.getCreatedAt(),
+        booking.paymentStatus(),
+        booking.paymentAttemptsRemaining(),
+        new Links(self, payable ? self + "/payment" : null));
+  }
+}
