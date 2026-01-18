@@ -14,7 +14,13 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+    webEnvironment = WebEnvironment.RANDOM_PORT,
+    properties = {
+      "JWT_ISSUER=https://idp.test",
+      // Never called: no request here carries a token
+      "JWT_JWK_SET_URI=http://localhost:1/jwks"
+    })
 @AutoConfigureObservability(tracing = false)
 @Testcontainers
 class InventoryServiceApplicationIT {

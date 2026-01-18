@@ -1,0 +1,136 @@
+package com.booking.orchestration.inventory.service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.UUID;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.retry.support.RetryTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.booking.orchestration.inventory.config.InventoryProperties;
+import com.booking.orchestration.inventory.domain.Inventory;
+import com.booking.orchestration.inventory.domain.InventoryRepository;
+import com.booking.orchestration.inventory.domain.InventoryReservation;
+import com.booking.orchestration.inventory.domain.InventoryReservationRepository;
+import com.booking.orchestration.inventory.domain.ReservationStatus;
+import com.booking.orchestration.inventory.error.ErrorCode;
+import com.booking.orchestration.inventory.error.InventoryException;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * Reserves, confirms and releases units, and changes capacities. Reserve, confirm and release may
+ * be repeated: each first attempts its transition, and then reads the reservation where needed to
+ * tell a repetition from a failure. They run outside a transaction on purpose, so that the item's
+ * row is unlocked again before that read.
+ */
+@Service
+@RequiredArgsConstructor
+public class InventoryService {
+
+  /** What a booking holds: the price per unit and the deadline to pay by. */
+  public record Hold(long unitPriceMinor, String currency, Instant expiresAt) {}
+
+  private final InventoryRepository items;
+  private final InventoryReservationRepository reservations;
+  private final InventoryProperties properties;
+  private final TransactionTemplate transactions;
+  private final RetryTemplate conflictRetry;
+  private final Clock clock;
+
+  public Inventory get(String itemId) {
+    return items
+        .findById(itemId)
+        .orElseThrow(() -> new InventoryException(ErrorCode.NOT_FOUND, "There is no such item."));
+  }
+
+  /** Holds units for a booking. Repeating it returns the existing hold. */
+  public Hold reserve(UUID bookingId, String itemId, int quantity) {
+    try {
+      reservations.reserve(bookingId, itemId, quantity, clock.instant().plus(properties.holdTtl()));
+    } catch (DataIntegrityViolationException e) {
+      // Expected only when a simultaneous call reserved for this booking
+      if (reservations.findByBookingId(bookingId).isEmpty()) {
+        throw e;
+      }
+    }
+    var item = get(itemId);
+    var reservation =
+        reservations
+            .findByBookingId(bookingId)
+            .orElseThrow(
+                () ->
+                    new InventoryException(
+                        ErrorCode.SOLD_OUT,
+                        "Requested " + quantity + " units; " + item.available() + " available."));
+    if (!reservation.getItemId().equals(itemId) || reservation.getQuantity() != quantity) {
+      throw new InventoryException(
+          ErrorCode.INVALID_STATE, "The booking already has a different reservation.");
+    }
+    if (reservation.getStatus() == ReservationStatus.RELEASED
+        || reservation.getStatus() == ReservationStatus.EXPIRED) {
+      throw invalidState(reservation, "reserved again");
+    }
+    return new Hold(item.getPriceMinor(), item.getCurrency(), reservation.getExpiresAt());
+  }
+
+  /**
+   * Sells the units a booking holds. Also accepted after the deadline, as long as nothing released
+   * the hold. Repeating it has no effect.
+   */
+  public void confirm(UUID bookingId, String itemId) {
+    if (reservations.confirm(bookingId, itemId) == 1) {
+      return;
+    }
+    var reservation =
+        reservations
+            .findByBookingId(bookingId)
+            .filter(r -> r.getItemId().equals(itemId))
+            .orElseThrow(
+                () ->
+                    new InventoryException(
+                        ErrorCode.NOT_FOUND, "The booking has no reservation of this item."));
+    if (reservation.getStatus() != ReservationStatus.CONFIRMED) {
+      throw invalidState(reservation, "confirmed");
+    }
+  }
+
+  /** Frees the units a booking holds, if any. Units already sold are not freed. */
+  public void release(UUID bookingId, String itemId, ReleaseReason reason) {
+    if (reservations.release(bookingId, itemId, reason.getOutcome().name()) == 1) {
+      return;
+    }
+    reservations
+        .findByBookingId(bookingId)
+        .filter(r -> r.getItemId().equals(itemId) && r.getStatus() == ReservationStatus.CONFIRMED)
+        .ifPresent(
+            r -> {
+              throw invalidState(r, "released");
+            });
+  }
+
+  /**
+   * Sets an item's capacity. Every reservation advances the item's version, so on a busy item this
+   * may need several attempts.
+   *
+   * @throws org.springframework.dao.OptimisticLockingFailureException if every attempt lost
+   */
+  public Inventory changeCapacity(String itemId, int capacity) {
+    return conflictRetry.execute(
+        attempt ->
+            transactions.execute(
+                tx -> {
+                  var item = get(itemId);
+                  item.changeCapacity(capacity, clock.instant());
+                  return items.saveAndFlush(item);
+                }));
+  }
+
+  private static InventoryException invalidState(InventoryReservation reservation, String action) {
+    return new InventoryException(
+        ErrorCode.INVALID_STATE,
+        "A " + reservation.getStatus() + " reservation cannot be " + action + ".");
+  }
+}

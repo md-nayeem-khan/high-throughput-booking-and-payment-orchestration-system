@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -275,6 +276,24 @@ class ApiGatewayIT {
               }
               INVENTORY_B.verify(0, getRequestedFor(urlEqualTo(path)));
             });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"reserve", "confirm", "release"})
+  void hidesInternalInventoryCalls(String call) {
+    var path = "/api/v1/inventory/" + user + "/" + call;
+
+    expectProblem(sendPost(path, IDP.tokenFor(user), "key-1"), HttpStatus.NOT_FOUND, "NOT_FOUND");
+
+    INVENTORY_A.verify(0, postRequestedFor(urlEqualTo(path)));
+    INVENTORY_B.verify(0, postRequestedFor(urlEqualTo(path)));
+  }
+
+  @Test
+  void routesInventoryAdministration() {
+    sendPost("/api/v1/admin/inventory/" + user + "/capacity", IDP.tokenFor(user), "key-1")
+        .expectStatus()
+        .isOk(); // the service checks the role
   }
 
   @Test

@@ -20,6 +20,7 @@ class ApiGatewayApplicationTest {
         .containsExactlyInAnyOrder(
             "booking-service",
             "inventory-service",
+            "inventory-admin",
             "payment-service",
             "payment-webhooks",
             "orchestration-service");

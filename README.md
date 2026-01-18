@@ -83,6 +83,20 @@ curl -i http://localhost:8001/api/v1/bookings \
 
 The API is described at http://localhost:8001/swagger-ui.html.
 
+To use the real Inventory Service, start it as well, and start the booking service without `stub-inventory`. There is no API for creating items yet, so add one in the database:
+
+```bash
+java -jar services/inventory-service/target/inventory-service-1.0.0-SNAPSHOT.jar \
+  --spring.profiles.active=dev-token
+docker compose exec postgres psql -U inventory_user -d inventory_db -c \
+  "INSERT INTO inventory (item_id, name, total_capacity, price_minor, event_date)
+   VALUES ('concert-1', 'Concert', 100, 12900, now() + interval '30 days')"
+curl http://localhost:8002/api/v1/inventory/concert-1 -H "Authorization: Bearer $TOKEN"
+curl -X PUT http://localhost:8002/api/v1/admin/inventory/concert-1/capacity \
+  -H "Authorization: Bearer $(sh infrastructure/dev/dev-token.sh admin ADMIN)" \
+  -H "Content-Type: application/json" -d '{"totalCapacity":200}'
+```
+
 | Module | Port | Database |
 |---|---|---|
 | `api-gateway` | 8000 | — |
@@ -150,7 +164,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## Design Targets
 
-*(Targets, not measured benchmarks — apart from the gateway, the services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
+*(Targets, not measured benchmarks — the payment, orchestration and notification services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
 
 | Metric | Target | Defined in |
 |---|---|---|
@@ -184,7 +198,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## How to Read This Design
 
-The design came first: the services under [services/](services/) are runnable skeletons apart from the API gateway, and business logic is tracked in the GitHub issues. Suggested reading order:
+The design came first: the services under [services/](services/) are runnable skeletons apart from the API gateway, booking and inventory, and the remaining business logic is tracked in the GitHub issues. Suggested reading order:
 
 1. [Problem Statement](docs/problem-statement.md) — requirements, scope, success metrics
 2. [System Architecture](architecture/system-architecture.md) — topology and service responsibilities

@@ -32,7 +32,13 @@ spring:
         - id: inventory-service
           uri: lb://inventory-service
           predicates:
-            - Path=/api/v1/inventory/**
+            # Availability only: reserve, confirm and release below it are internal
+            - Path=/api/v1/inventory/*
+            - Method=GET
+        - id: inventory-admin
+          uri: lb://inventory-service
+          predicates:
+            - Path=/api/v1/admin/inventory/**
         - id: payment-service
           uri: lb://payment-service
           predicates:

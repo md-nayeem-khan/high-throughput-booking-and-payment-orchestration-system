@@ -99,22 +99,23 @@ Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases 
 
 ### `GET /api/v1/inventory/{itemId}` — availability (advisory)
 
-`200 { "itemId": …, "available": 412, "price": {…}, "eventDate": … }`, cache-served (≤ 5 s staleness). Documented contract: **advisory only** — availability shown ≠ availability guaranteed; the hold is the only guarantee. SLO: P99 < 50 ms.
+`200 { "itemId": …, "available": 412, "price": {…}, "eventDate": … }`, ≤ 5 s staleness (read from the database until the cache of [#12](https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/issues/12) exists). Documented contract: **advisory only** — availability shown ≠ availability guaranteed; the hold is the only guarantee. SLO: P99 < 50 ms.
 
 ### `POST /api/v1/payment-webhooks` — gateway webhooks (not a user API)
 
 HMAC-authenticated ([payment-orchestration.md §7](../architecture/payment-orchestration.md)); JWT-exempt; separate rate-limit class; always `2xx` on accepted-and-deduped, `400` on signature failure, `5xx` only when persistence fails (gateway will redeliver).
 
-### Internal: inventory holds (Booking → Inventory)
+### Internal: inventory holds
 
-Called by the Booking Service with a 2 s timeout. Both are idempotent per `bookingId`. **They are not a user API**: the gateway routes `/api/v1/inventory/**`, so it must be made to refuse these two paths when the Inventory Service is built.
+`reserve` and `release` are called by the Booking Service with a 2 s timeout. `confirm` has no caller yet: the saga will confirm through the `ConfirmInventory` command ([ADR-005](architecture-decision-records.md)), with the same semantics. All are idempotent per `bookingId`. **They are not a user API**: the gateway does not route them (`404`), and the Inventory Service accepts them without a token, so only other services may be able to reach it (SA1: mTLS in the mesh).
 
-- `POST /api/v1/inventory/{itemId}/reserve` with `{ "bookingId": "…", "quantity": 2 }` · `200 { "unitPrice": {"amountMinor": 12900, "currency": "USD"}, "expiresAt": "…" }` (`unitPrice.amountMinor` > 0) · `409` sold out · `404` unknown item. Repeating it returns the existing hold.
-- `POST /api/v1/inventory/{itemId}/release` with `{ "bookingId": "…", "reason": "USER_CANCELLED|COMPENSATION|EXPIRY" }` · `2xx`, also when there is nothing left to release.
+- `POST /api/v1/inventory/{itemId}/reserve` with `{ "bookingId": "…", "quantity": 2 }` · `200 { "unitPrice": {"amountMinor": 12900, "currency": "USD"}, "expiresAt": "…" }` (`unitPrice.amountMinor` > 0) · `409 SOLD_OUT` · `404` unknown item. Repeating it returns the existing hold; `409 INVALID_STATE` if that hold was released or has another item or quantity.
+- `POST /api/v1/inventory/{itemId}/confirm` with `{ "bookingId": "…" }` · `204`, also when already confirmed · `409 INVALID_STATE` if the hold was released or expired · `404` if there is no hold.
+- `POST /api/v1/inventory/{itemId}/release` with `{ "bookingId": "…", "reason": "USER_CANCELLED|COMPENSATION|EXPIRY" }` · `204`, also when there is nothing left to release · `409 INVALID_STATE` if the units are already sold.
 
 ### Admin (RBAC `ADMIN`/`SUPPORT`, summarized)
 
-`PUT /api/v1/admin/inventory/{itemId}/capacity` (optimistic-locked), `GET /api/v1/admin/sagas/{id}` + `POST /api/v1/admin/sagas/{id}/retry|compensate` (stuck-saga tooling, [failure-scenarios.md §5.3](failure-scenarios.md)), reconciliation break queue endpoints.
+`PUT /api/v1/admin/inventory/{itemId}/capacity` with `{ "totalCapacity": 500 }` (`ADMIN` in the token's `roles` claim; optimistic-locked, retried with backoff, then `503`; `409 INVALID_STATE` below the units already held or sold), `GET /api/v1/admin/sagas/{id}` + `POST /api/v1/admin/sagas/{id}/retry|compensate` (stuck-saga tooling, [failure-scenarios.md §5.3](failure-scenarios.md)), reconciliation break queue endpoints.
 
 ## Rate Limiting
 
