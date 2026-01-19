@@ -164,7 +164,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## Design Targets
 
-*(Targets, not measured benchmarks — the payment, orchestration and notification services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
+*(Targets, not measured benchmarks — the orchestration and notification services are still skeletons; CI load-test gates that enforce these numbers are specified in [future-improvements.md §4.2](docs/future-improvements.md).)*
 
 | Metric | Target | Defined in |
 |---|---|---|
@@ -198,7 +198,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 
 ## How to Read This Design
 
-The design came first: the services under [services/](services/) are runnable skeletons apart from the API gateway, booking and inventory, and the remaining business logic is tracked in the GitHub issues. Suggested reading order:
+The design came first: the services under [services/](services/) are runnable skeletons apart from the API gateway, booking, inventory and payment, and the remaining business logic is tracked in the GitHub issues. Suggested reading order:
 
 1. [Problem Statement](docs/problem-statement.md) — requirements, scope, success metrics
 2. [System Architecture](architecture/system-architecture.md) — topology and service responsibilities

@@ -289,6 +289,16 @@ class ApiGatewayIT {
     INVENTORY_B.verify(0, postRequestedFor(urlEqualTo(path)));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", "/some-id", "/some-id/capture"})
+  void hidesInternalPaymentCalls(String suffix) {
+    var path = "/api/v1/payments" + suffix;
+
+    expectProblem(sendPost(path, IDP.tokenFor(user), "key-1"), HttpStatus.NOT_FOUND, "NOT_FOUND");
+
+    PAYMENT.verify(0, postRequestedFor(urlEqualTo(path)));
+  }
+
   @Test
   void routesInventoryAdministration() {
     sendPost("/api/v1/admin/inventory/" + user + "/capacity", IDP.tokenFor(user), "key-1")

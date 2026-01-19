@@ -39,10 +39,6 @@ spring:
           uri: lb://inventory-service
           predicates:
             - Path=/api/v1/admin/inventory/**
-        - id: payment-service
-          uri: lb://payment-service
-          predicates:
-            - Path=/api/v1/payments/**
         - id: payment-webhooks
           uri: lb://payment-service
           predicates:

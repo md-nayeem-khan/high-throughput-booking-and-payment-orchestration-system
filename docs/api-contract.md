@@ -113,6 +113,17 @@ HMAC-authenticated ([payment-orchestration.md §7](../architecture/payment-orche
 - `POST /api/v1/inventory/{itemId}/confirm` with `{ "bookingId": "…" }` · `204`, also when already confirmed · `409 INVALID_STATE` if the hold was released or expired · `404` if there is no hold.
 - `POST /api/v1/inventory/{itemId}/release` with `{ "bookingId": "…", "reason": "USER_CANCELLED|COMPENSATION|EXPIRY" }` · `204`, also when there is nothing left to release · `409 INVALID_STATE` if the units are already sold.
 
+### Internal: payments (Orchestrator → Payment)
+
+Two-phase payment, idempotent per `Idempotency-Key` (stored in Postgres, [ADR-009](architecture-decision-records.md)). **Not a user API**: the gateway does not route `/api/v1/payments/**` (`404`), and the Payment Service accepts the calls without a token, so only other services may be able to reach it (SA1: mTLS in the mesh). The gateway key of each call is derived from the payment id and the operation, never from the client key.
+
+- `POST /api/v1/payments` with `{ "bookingId", "userId", "amountMinor", "currency", "paymentToken" }` · `201` with the payment, `status` `AUTHORIZED` or `DECLINED` (a decline is data) · `202` `AUTH_UNKNOWN` when the gateway gave no usable answer: repeat with the **same** key to ask again · `409 PAYMENT_IN_PROGRESS` if another attempt for the booking is live · `409 INVALID_STATE` if the booking is already paid.
+- `POST /api/v1/payments/{id}/capture` · `200` `CAPTURED` (or `FAILED` if the gateway refused), also when already captured · `202` `CAPTURING` when undecided: repeat with the same key · `409 INVALID_STATE` unless the payment is `AUTHORIZED`.
+- `POST /api/v1/payments/{id}/void` · `200` `VOIDED`, also when already voided · `202` when the gateway has not confirmed: repeat · `409 INVALID_STATE` unless `AUTHORIZED`.
+- `GET /api/v1/payments/{id}` and `GET /api/v1/payments?bookingId=…` · the payment(s) with the history of their gateway calls (`transactions`, with the whitelisted gateway response).
+
+Until a provider is chosen, a simulated gateway answers: the token `tok_decline` is refused, `tok_unknown` gets no answer on the first call, anything else is approved.
+
 ### Admin (RBAC `ADMIN`/`SUPPORT`, summarized)
 
 `PUT /api/v1/admin/inventory/{itemId}/capacity` with `{ "totalCapacity": 500 }` (`ADMIN` in the token's `roles` claim; optimistic-locked, retried with backoff, then `503`; `409 INVALID_STATE` below the units already held or sold), `GET /api/v1/admin/sagas/{id}` + `POST /api/v1/admin/sagas/{id}/retry|compensate` (stuck-saga tooling, [failure-scenarios.md §5.3](failure-scenarios.md)), reconciliation break queue endpoints.
