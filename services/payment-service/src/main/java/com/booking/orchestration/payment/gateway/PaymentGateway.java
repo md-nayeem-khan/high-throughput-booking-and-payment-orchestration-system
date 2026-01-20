@@ -40,4 +40,17 @@ public interface PaymentGateway {
 
   /** Releases an authorization that will not be captured. */
   Result voidAuthorization(String idempotencyKey, String reference);
+
+  /** Gives back money of a capture. */
+  Result refund(String idempotencyKey, String reference, long amountMinor, String currency);
+
+  /** Asks what the gateway has on record for a reference; used to settle an UNKNOWN outcome. */
+  Result status(String reference);
+
+  /**
+   * Whether a webhook really came from the gateway.
+   *
+   * @param signatureHeader the signature header of the request, as received
+   */
+  boolean verifyWebhook(String rawBody, String signatureHeader);
 }

@@ -37,11 +37,12 @@ management:
       exposure:
         include: health,prometheus,metrics,info
 
-resilience4j:
-  circuitbreaker:
-    instances:
-      paymentGateway:
-        failure-rate-threshold: 50
-        wait-duration-in-open-state: 30000
-        sliding-window-size: 10
-        minimum-number-of-calls: 5
+payment:
+  gateway:
+    # simulated: the built-in mock; http: a provider reached over HTTP (set base-url, api-key, webhook-secret)
+    mode: simulated
+    timeout: 5s
+    max-attempts: 3
+    initial-backoff: 200ms
+    backoff-multiplier: 2
+    max-concurrent-calls: 10

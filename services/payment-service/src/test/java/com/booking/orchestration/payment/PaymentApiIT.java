@@ -393,4 +393,69 @@ class PaymentApiIT {
         .andExpect(status().isConflict())
         .andExpect(header().string("Idempotent-Replay", "true"));
   }
+
+  @Test
+  void refundsACapturedPayment() throws Exception {
+    var id = authorized(UUID.randomUUID());
+    step(id, "capture", "cap-" + id).andExpect(status().isOk());
+
+    step(id, "refund", "ref-" + id)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("REFUNDED"))
+        .andExpect(jsonPath("$.transactions[2].type").value("REFUND"))
+        .andExpect(jsonPath("$.transactions[2].status").value("SUCCESS"));
+    // Again, under the same key and under another one
+    step(id, "refund", "ref-" + id)
+        .andExpect(status().isOk())
+        .andExpect(header().string("Idempotent-Replay", "true"));
+    step(id, "refund", "ref-2-" + id)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("REFUNDED"));
+  }
+
+  @Test
+  void aRefundTheGatewayDoesNotConfirmIsFinishedByRepeatingIt() throws Exception {
+    var id = authorized(UUID.randomUUID());
+    step(id, "capture", "cap-" + id).andExpect(status().isOk());
+    when(gateway.refund(anyString(), anyString(), anyLong(), anyString()))
+        .thenReturn(PaymentGateway.Result.unknown("timeout"))
+        .thenCallRealMethod();
+
+    step(id, "refund", "ref-" + id)
+        .andExpect(status().isAccepted())
+        .andExpect(jsonPath("$.status").value("CAPTURED"));
+    step(id, "refund", "ref-" + id)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("REFUNDED"));
+  }
+
+  @Test
+  void onlyACapturedPaymentCanBeRefunded() throws Exception {
+    var id = authorized(UUID.randomUUID());
+
+    step(id, "refund", "ref-" + id)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    step(UUID.randomUUID(), "refund", "ref-x").andExpect(status().isNotFound());
+  }
+
+  @Test
+  void acceptsOnlySignedWebhooks() throws Exception {
+    var t = String.valueOf(java.time.Instant.now().getEpochSecond());
+    var body = "{\"type\":\"payment.captured\"}";
+    when(gateway.verifyWebhook(anyString(), anyString())).thenReturn(true);
+    http.perform(
+            post("/api/v1/payments/webhooks/gateway")
+                .header("Gateway-Signature", "t=" + t + ",v1=ok")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isOk());
+
+    when(gateway.verifyWebhook(anyString(), any())).thenCallRealMethod();
+    http.perform(
+            post("/api/v1/payments/webhooks/gateway")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isUnauthorized());
+  }
 }

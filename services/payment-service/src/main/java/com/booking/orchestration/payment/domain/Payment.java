@@ -153,6 +153,16 @@ public class Payment {
     return true;
   }
 
+  /** Money of a capture was given back. */
+  public boolean refunded(Instant now) {
+    if (status == PaymentStatus.REFUNDED) {
+      return false;
+    }
+    requireStatus(PaymentStatus.CAPTURED, "refunded");
+    moveTo(PaymentStatus.REFUNDED, now);
+    return true;
+  }
+
   private void requireStatus(PaymentStatus required, String action) {
     if (status != required) {
       throw new PaymentException(

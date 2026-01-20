@@ -147,6 +147,32 @@ class PaymentController {
             paymentId -> payments.voidPayment(paymentId, key)));
   }
 
+  @PostMapping("/{id}/refund")
+  @Operation(summary = "Give back the money of a captured payment")
+  @ApiResponse(responseCode = "200", description = "REFUNDED")
+  @ApiResponse(responseCode = "202", description = "Not yet refunded at the gateway; repeat")
+  @ApiResponse(
+      responseCode = "404",
+      description = "NOT_FOUND",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "409",
+      description = "INVALID_STATE, REQUEST_IN_PROGRESS",
+      content = @Content(mediaType = PROBLEM))
+  ResponseEntity<String> refund(
+      @PathVariable("id") UUID id,
+      @RequestHeader(name = IDEMPOTENCY_KEY, required = false) String key,
+      HttpServletRequest request) {
+    return toResponse(
+        idempotent.execute(
+            request,
+            PaymentService.scopeOf(id),
+            key,
+            "refund\n" + id,
+            id,
+            paymentId -> payments.refund(paymentId, key)));
+  }
+
   @GetMapping("/{id}")
   @Operation(summary = "Get a payment with the history of its gateway calls")
   @ApiResponse(

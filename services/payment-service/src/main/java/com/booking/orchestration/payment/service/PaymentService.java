@@ -232,6 +232,57 @@ public class PaymentService {
         });
   }
 
+  /** Gives back the money of a captured payment (compensation after the pivot). */
+  public StoredResponse refund(UUID paymentId, String key) {
+    var scope = scopeOf(paymentId);
+    var payment =
+        inTx(
+            status -> {
+              var current = find(paymentId);
+              if (current.getStatus() != PaymentStatus.REFUNDED) {
+                if (current.getStatus() != PaymentStatus.CAPTURED) {
+                  throw new PaymentException(
+                      ErrorCode.INVALID_STATE,
+                      "A " + current.getStatus() + " payment cannot be refunded.");
+                }
+                recordCall(
+                    current,
+                    TransactionType.REFUND,
+                    Map.of(
+                        "amountMinor", current.getAmountMinor(),
+                        "currency", current.getCurrency(),
+                        "reference", current.getGatewayRef()));
+              }
+              return current;
+            });
+    if (payment.getStatus() == PaymentStatus.REFUNDED) {
+      return inTx(status -> respond(scope, key, paymentId, OK));
+    }
+    var result =
+        call(
+            () ->
+                gateway.refund(
+                    PaymentTransaction.idemKey(paymentId, TransactionType.REFUND),
+                    payment.getGatewayRef(),
+                    payment.getAmountMinor(),
+                    payment.getCurrency()));
+    return inTx(
+        status -> {
+          var current = find(paymentId);
+          var transaction =
+              transactions.findByPaymentIdAndType(paymentId, TransactionType.REFUND).orElseThrow();
+          if (result.outcome() == Outcome.APPROVED) {
+            var now = clock.instant();
+            current.refunded(now);
+            transaction.succeed(sanitize(result.payload()), now);
+            payments.save(current);
+            transactions.save(transaction);
+          }
+          // Otherwise the payment stays CAPTURED, and repeating the request asks again
+          return respond(scope, key, paymentId, OK);
+        });
+  }
+
   public PaymentView get(UUID paymentId) {
     return view(find(paymentId));
   }
@@ -305,13 +356,22 @@ public class PaymentService {
         payment.getStatus() == PaymentStatus.AUTH_UNKNOWN
             || payment.getStatus() == PaymentStatus.CAPTURING
             || payment.getStatus() == PaymentStatus.AUTHORIZING
-            || voidPending(payment);
+            || voidPending(payment)
+            || refundPending(payment);
     if (undecided) {
       idempotency.releaseLease(scope, key);
       return new StoredResponse(ACCEPTED, body, false);
     }
     idempotency.complete(scope, key, status, body);
     return new StoredResponse(status, body, false);
+  }
+
+  private boolean refundPending(Payment payment) {
+    return payment.getStatus() == PaymentStatus.CAPTURED
+        && transactions
+            .findByPaymentIdAndType(payment.getId(), TransactionType.REFUND)
+            .filter(t -> t.getCompletedAt() == null)
+            .isPresent();
   }
 
   private boolean voidPending(Payment payment) {
