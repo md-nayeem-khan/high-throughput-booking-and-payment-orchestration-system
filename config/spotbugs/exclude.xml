@@ -19,6 +19,10 @@
       <Class name="com.booking.orchestration.booking.service.BookingService"/>
       <Class name="com.booking.orchestration.booking.service.ExpirySweep"/>
       <Class name="com.booking.orchestration.payment.service.PaymentService"/>
+      <Class name="com.booking.orchestration.orchestration.saga.SagaCoordinator"/>
+      <Class name="com.booking.orchestration.orchestration.saga.SagaRunner"/>
+      <Class name="com.booking.orchestration.orchestration.saga.SagaRecovery"/>
+      <Class name="com.booking.orchestration.orchestration.outbox.OutboxRelay"/>
     </Or>
     <Bug pattern="CRLF_INJECTION_LOGS"/>
   </Match>

@@ -35,3 +35,18 @@ management:
     web:
       exposure:
         include: health,prometheus,metrics,info
+
+saga:
+  step-timeout: 30s
+  max-step-attempts: 3
+  max-forward-attempts: 8
+  initial-backoff: 1s
+  backoff-multiplier: 5
+  max-backoff: 5m
+  recovery-interval-ms: 15000   # how often the sweep looks for sagas nobody is working on
+  outbox-interval-ms: 500
+  recovery-batch: 50
+  services:
+    booking: ${BOOKING_SERVICE_URI:http://localhost:8001}
+    inventory: ${INVENTORY_SERVICE_URI:http://localhost:8002}
+    payment: ${PAYMENT_SERVICE_URI:http://localhost:8003}

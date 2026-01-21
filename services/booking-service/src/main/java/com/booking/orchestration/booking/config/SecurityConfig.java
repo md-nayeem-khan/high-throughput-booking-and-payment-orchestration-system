@@ -42,6 +42,8 @@ class SecurityConfig {
                 requests
                     .requestMatchers("/actuator/**", "/v3/api-docs/**", "/swagger-ui/**")
                     .permitAll()
+                    .requestMatchers("/api/v1/internal/**") // not routed by the gateway
+                    .permitAll()
                     .requestMatchers("/swagger-ui.html", "/error")
                     .permitAll()
                     .anyRequest()
