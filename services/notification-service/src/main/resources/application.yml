@@ -39,3 +39,18 @@ management:
     web:
       exposure:
         include: health,prometheus,metrics,info
+
+notification:
+  email:
+    provider: log          # log | sendgrid
+  sms:
+    provider: log          # log | twilio
+  retry:
+    max-attempts: 3
+    initial-backoff: 1s
+    multiplier: 5          # 1 s, 5 s, 25 s
+  pending-grace: 1m
+  sweep-interval-ms: 30000
+  dead-letter-topic: notifications.DLT
+  # sendgrid: { api-key: ..., from: no-reply@example.com }
+  # twilio:   { account-sid: ..., auth-token: ..., from: "+15550100" }

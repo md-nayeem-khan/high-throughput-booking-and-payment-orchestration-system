@@ -23,6 +23,9 @@
       <Class name="com.booking.orchestration.orchestration.saga.SagaRunner"/>
       <Class name="com.booking.orchestration.orchestration.saga.SagaRecovery"/>
       <Class name="com.booking.orchestration.orchestration.outbox.OutboxRelay"/>
+      <Class name="com.booking.orchestration.notification.channel.LoggingSender"/>
+      <Class name="com.booking.orchestration.notification.service.NotificationDispatcher"/>
+      <Class name="com.booking.orchestration.notification.service.NotificationService"/>
     </Or>
     <Bug pattern="CRLF_INJECTION_LOGS"/>
   </Match>

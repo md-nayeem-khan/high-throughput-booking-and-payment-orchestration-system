@@ -122,7 +122,28 @@ Two-phase payment, idempotent per `Idempotency-Key` (stored in Postgres, [ADR-00
 - `POST /api/v1/payments/{id}/void` · `200` `VOIDED`, also when already voided · `202` when the gateway has not confirmed: repeat · `409 INVALID_STATE` unless `AUTHORIZED`.
 - `GET /api/v1/payments/{id}` and `GET /api/v1/payments?bookingId=…` · the payment(s) with the history of their gateway calls (`transactions`, with the whitelisted gateway response).
 
-Until a provider is chosen, a simulated gateway answers: the token `tok_decline` is refused, `tok_unknown` gets no answer on the first call, anything else is approved.
+- `POST /api/v1/payments/{id}/refund` · `200` `REFUNDED`, also when already refunded · `202` when the gateway has not confirmed: repeat · `409 INVALID_STATE` unless `CAPTURED`. Only the saga's compensation uses it.
+- `POST /api/v1/payments/webhooks/gateway` · the gateway's events; `200` when the `Gateway-Signature` header (`t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, at most 5 minutes old) is valid, `401` otherwise.
+
+**Gateway client.** Every gateway call runs on a bulkhead of 10 threads, with a 5 s timeout per attempt, a circuit breaker (50 % failures over 10 calls, open for 30 s) and up to 3 attempts with exponential backoff (200 ms, 400 ms) for a call that threw. An answer, even an unclear one, is not retried by the client: the payment goes to `AUTH_UNKNOWN`/`CAPTURING` and repeating the API request asks again under the same gateway key. `payment.gateway.mode` chooses the provider: `simulated` (the default; the token `tok_decline` is refused, `tok_unknown` gets no answer on the first call, anything else is approved) or `http` (a JSON provider API at `payment.gateway.base-url`, with `api-key` and `webhook-secret`; an adapter for Stripe or Braintree replaces only `HttpPaymentGateway`).
+
+### Internal: bookings (Orchestrator -> Booking)
+
+Not routed by the gateway, no token. `POST /api/v1/internal/bookings/{id}/confirm` (`200` with the booking, also when already confirmed; `409 INVALID_STATE` if it is not awaiting payment) and `POST /api/v1/internal/bookings/{id}/expire` (`204`; ends an unpaid booking as `EXPIRED` with reason `PAYMENT_ATTEMPTS_EXHAUSTED` and releases its hold).
+
+### Internal: sagas (Booking -> Orchestrator)
+
+Not routed by the gateway. `POST /api/v1/sagas` with `{ "bookingId", "userId", "itemId", "quantity", "amountMinor", "currency", "paymentToken", "email"?, "phone"? }` · `202` with the saga; one active saga per booking, so a repeat returns the live one. `GET /api/v1/sagas/{id}` · the saga with its steps. `POST /api/v1/sagas/{id}/compensate` · operator: undoes a saga waiting in `MANUAL_REVIEW` (`409` otherwise).
+
+Steps (statuses `STARTED, AUTHORIZING, CONFIRMING_INVENTORY, CONFIRMING_BOOKING, CAPTURING, COMPLETED`), each call limited to 30 s: authorize payment, confirm inventory (**the pivot**), confirm booking, capture payment, then the notification event. A declined card ends the saga as `AUTH_FAILED` (hold kept). Before the pivot a "no" (or 3 failed attempts) compensates backwards: void (or refund if captured), release inventory, expire booking, ending as `COMPENSATED`. After the pivot a step is retried with backoff (1 s, x5 each time, capped at 5 min) and after 8 attempts the saga waits in `MANUAL_REVIEW`. Compensation calls go through a circuit breaker per service. State lives in `saga_instances`/`saga_steps`; a sweep (every 15 s and at start) re-drives sagas whose `next_action_at` has passed, so a saga resumes where it stopped and every call repeats under a key derived from the saga id.
+
+### Events (Orchestrator -> Notification)
+
+Written to the outbox in the transaction that finishes a saga and relayed to Kafka, keyed by `bookingId`: `BookingConfirmed` and `BookingCancelled` on `booking-events`, `PaymentFailed` on `payment-events`. A message carries `eventId`, `eventType`, `sagaId`, `bookingId`, `userId`, `itemId`, `quantity`, `amountMinor`, `currency`, `occurredAt`, optionally `reason`, and the recipient's `email`/`phone` when the saga was started with them. Consumers deduplicate by `eventId`.
+
+### Internal: notifications
+
+`GET /api/v1/notifications?userId=...` or `?bookingId=...` · the notifications sent (recipients masked) with every delivery attempt. The service creates one notification per event and channel (e-mail when the event has an address, SMS when it has a phone number), sends through SendGrid and Twilio (`notification.email.provider=sendgrid`, `notification.sms.provider=twilio`; the default `log` provider only logs), retries a delivery 3 times (1 s, 5 s, 25 s), then marks it `FAILED` and publishes it to `notifications.DLT`. An event that cannot be read goes to `<topic>.DLT` after the consumer's retries.
 
 ### Admin (RBAC `ADMIN`/`SUPPORT`, summarized)
 
