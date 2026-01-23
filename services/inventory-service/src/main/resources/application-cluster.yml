@@ -1,5 +1,16 @@
 # For docker-compose.cluster.yml
 spring:
+  data:
+    redis:
+      cluster:
+        # Only to discover the cluster; host and port are ignored
+        nodes: ${REDIS_CLUSTER_NODES:localhost:17001,localhost:17002,localhost:17003,localhost:17004,localhost:17005,localhost:17006}
+      lettuce:
+        cluster:
+          refresh:
+            # Without these, the client keeps talking to a master that has been replaced
+            adaptive: true
+            period: 30s
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
     producer:

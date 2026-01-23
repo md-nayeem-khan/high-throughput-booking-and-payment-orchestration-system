@@ -34,11 +34,19 @@ spring:
 server:
   port: 8005
 
+# This service has no use for Redis
+platform:
+  redis:
+    enabled: false
+
 management:
   endpoints:
     web:
       exposure:
         include: health,prometheus,metrics,info
+  health:
+    redis:
+      enabled: false
 
 notification:
   email:

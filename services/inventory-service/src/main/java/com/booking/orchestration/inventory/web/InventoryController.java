@@ -7,7 +7,9 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -46,13 +48,22 @@ class InventoryController {
 
   @GetMapping
   @Operation(summary = "Show an item's availability (advisory: only a hold is a guarantee)")
-  Availability get(@PathVariable String itemId) {
-    var item = service.get(itemId);
-    return new Availability(
-        item.getItemId(),
-        item.available(),
-        new Money(item.getPriceMinor(), item.getCurrency()),
-        item.getEventDate());
+  ResponseEntity<Availability> get(@PathVariable String itemId) {
+    var found = service.availability(itemId);
+    var item = found.value();
+    var response = ResponseEntity.ok();
+    if (found.stale()) {
+      // RFC 9111: the answer is the last known one, because the source could not be asked
+      response
+          .header(HttpHeaders.WARNING, "110 - \"Response is Stale\"")
+          .header("X-Cache", "stale");
+    }
+    return response.body(
+        new Availability(
+            item.itemId(),
+            item.available(),
+            new Money(item.priceMinor(), item.currency()),
+            item.eventDate()));
   }
 
   @PostMapping("/reserve")

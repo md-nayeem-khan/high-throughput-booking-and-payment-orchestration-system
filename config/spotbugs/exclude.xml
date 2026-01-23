@@ -26,7 +26,16 @@
       <Class name="com.booking.orchestration.notification.channel.LoggingSender"/>
       <Class name="com.booking.orchestration.notification.service.NotificationDispatcher"/>
       <Class name="com.booking.orchestration.notification.service.NotificationService"/>
+      <Class name="com.booking.orchestration.inventory.service.AvailabilityCache"/>
+      <!-- Log the names and keys of the platform's own caches, and the text of Redis failures -->
+      <Class name="~com\.booking\.orchestration\.common\.cache\..*"/>
+      <Class name="~com\.booking\.orchestration\.common\.idempotency\..*"/>
     </Or>
     <Bug pattern="CRLF_INJECTION_LOGS"/>
+  </Match>
+  <!-- An immutable copy is made on construction, which the analysis cannot see -->
+  <Match>
+    <Class name="com.booking.orchestration.common.idempotency.StoredResult"/>
+    <Bug pattern="EI_EXPOSE_REP"/>
   </Match>
 </FindBugsFilter>

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.booking.orchestration.common.idempotency.Idempotent;
 import com.booking.orchestration.payment.idempotency.IdempotentExecutor;
 import com.booking.orchestration.payment.idempotency.StoredResponse;
 import com.booking.orchestration.payment.service.PaymentService;
@@ -48,6 +49,7 @@ class PaymentController {
   private final IdempotentExecutor idempotent;
 
   @PostMapping
+  @Idempotent
   @Operation(summary = "Authorize a payment for a booking (phase one)")
   @ApiResponse(responseCode = "201", description = "Decided: AUTHORIZED or DECLINED")
   @ApiResponse(responseCode = "202", description = "AUTH_UNKNOWN: the gateway has not said; repeat")
@@ -96,6 +98,7 @@ class PaymentController {
   }
 
   @PostMapping("/{id}/capture")
+  @Idempotent
   @Operation(summary = "Capture an authorized payment (phase two)")
   @ApiResponse(responseCode = "200", description = "CAPTURED, or FAILED if the gateway refused")
   @ApiResponse(responseCode = "202", description = "CAPTURING: the gateway has not said; repeat")
@@ -122,6 +125,7 @@ class PaymentController {
   }
 
   @PostMapping("/{id}/void")
+  @Idempotent
   @Operation(summary = "Void an authorization that will not be captured")
   @ApiResponse(responseCode = "200", description = "VOIDED")
   @ApiResponse(responseCode = "202", description = "Not yet voided at the gateway; repeat")
@@ -148,6 +152,7 @@ class PaymentController {
   }
 
   @PostMapping("/{id}/refund")
+  @Idempotent
   @Operation(summary = "Give back the money of a captured payment")
   @ApiResponse(responseCode = "200", description = "REFUNDED")
   @ApiResponse(responseCode = "202", description = "Not yet refunded at the gateway; repeat")

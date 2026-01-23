@@ -1,0 +1,2 @@
+com.booking.orchestration.common.cache.PlatformCacheAutoConfiguration
+com.booking.orchestration.common.idempotency.PlatformIdempotencyAutoConfiguration

@@ -29,6 +29,7 @@ import com.booking.orchestration.booking.idempotency.IdempotentExecutor;
 import com.booking.orchestration.booking.idempotency.StoredResponse;
 import com.booking.orchestration.booking.service.BookingService;
 import com.booking.orchestration.booking.service.BookingView;
+import com.booking.orchestration.common.idempotency.Idempotent;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -50,6 +51,7 @@ class BookingController {
   private final IdempotentExecutor idempotent;
 
   @PostMapping
+  @Idempotent
   @Operation(summary = "Hold inventory and create a booking awaiting payment")
   @ApiResponse(
       responseCode = "201",
@@ -125,6 +127,7 @@ class BookingController {
   }
 
   @PostMapping("/{id}/cancel")
+  @Idempotent
   @Operation(summary = "Cancel a booking that is awaiting payment")
   @ApiResponse(
       responseCode = "200",

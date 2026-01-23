@@ -1,0 +1,85 @@
+package com.booking.orchestration.common.testapp;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.booking.orchestration.common.idempotency.Idempotent;
+
+/** Endpoints that count how often they really ran. */
+@RestController
+public class DemoController {
+
+  public record Order(String item, int quantity) {}
+
+  public record Receipt(int number, String item) {}
+
+  public static final AtomicInteger RUNS = new AtomicInteger();
+
+  @PostMapping("/demo/entity")
+  @Idempotent
+  public ResponseEntity<Receipt> entity(@RequestBody Order order) {
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .header("Location", "/demo/" + order.item())
+        .body(new Receipt(RUNS.incrementAndGet(), order.item()));
+  }
+
+  @PostMapping("/demo/text")
+  @Idempotent
+  public ResponseEntity<String> text(@RequestBody Order order) {
+    return ResponseEntity.ok("{\"n\":" + RUNS.incrementAndGet() + "}");
+  }
+
+  @PostMapping("/demo/empty")
+  @Idempotent
+  public ResponseEntity<Void> empty() {
+    RUNS.incrementAndGet();
+    return ResponseEntity.noContent().build();
+  }
+
+  @PostMapping("/demo/plain")
+  @Idempotent
+  public Receipt plain(@RequestBody Order order) {
+    return new Receipt(RUNS.incrementAndGet(), order.item());
+  }
+
+  @PostMapping("/demo/fails")
+  @Idempotent
+  public ResponseEntity<String> fails() {
+    if (RUNS.incrementAndGet() % 2 == 1) {
+      throw new IllegalStateException("first attempt fails");
+    }
+    return ResponseEntity.ok("ok");
+  }
+
+  @PostMapping("/demo/rejected")
+  @Idempotent
+  public ResponseEntity<String> rejected() {
+    RUNS.incrementAndGet();
+    return ResponseEntity.status(HttpStatus.CONFLICT).body("sold out");
+  }
+
+  @PostMapping("/demo/accepted")
+  @Idempotent
+  public ResponseEntity<String> accepted() {
+    RUNS.incrementAndGet();
+    return ResponseEntity.accepted().body("working");
+  }
+
+  @PostMapping("/demo/custom")
+  @Idempotent(header = "X-Request-Id")
+  public ResponseEntity<String> custom() {
+    return ResponseEntity.ok("n" + RUNS.incrementAndGet());
+  }
+
+  @PostMapping("/demo/null")
+  @Idempotent
+  public Receipt nothing() {
+    RUNS.incrementAndGet();
+    return null;
+  }
+}

@@ -54,6 +54,7 @@ All non-2xx responses are `application/problem+json`:
 - Duplicate after completion: identical stored response (status + body; same JSON, field order may differ), flagged `Idempotent-Replay: true`.
 - Stored outcomes are successes and failures a repeat cannot change (`VALIDATION_FAILED`, `NOT_FOUND`, `SOLD_OUT`, `INVALID_STATE`, `HOLD_LIMIT_EXCEEDED`). After any other failure the same key runs the request again.
 - Same key, different request hash: `422 IDEMPOTENCY_KEY_MISMATCH`.
+- **Redis layer in front** (`@Idempotent`, booking and payment endpoints): a finished successful response is also kept in Redis for 24 hours, so a repeat is answered without touching Postgres, with the same `Idempotent-Replay: true`. Redis is only a fast path: for a repeat it cannot judge (still running, a different request under the key, no key, `202 Accepted`, Redis down) the request goes on to the Postgres record above, which stays the source of truth. Only the first 24 hours are served from Redis; the 7 days are Postgres'.
 
 ## Endpoints
 
@@ -99,7 +100,7 @@ Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases 
 
 ### `GET /api/v1/inventory/{itemId}` — availability (advisory)
 
-`200 { "itemId": …, "available": 412, "price": {…}, "eventDate": … }`, ≤ 5 s staleness (read from the database until the cache of [#12](https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/issues/12) exists). Documented contract: **advisory only** — availability shown ≠ availability guaranteed; the hold is the only guarantee. SLO: P99 < 50 ms.
+`200 { "itemId": …, "available": 412, "price": {…}, "eventDate": … }`. Served from a two-level cache (Caffeine 1 min in each instance, Redis 5 min shared). Every reserve, confirm, release and capacity change writes the new state through, and tells the other instances to drop their memory copy, so a change shows at once; the TTLs only bound how long a change made outside the service can stay unseen. The top 1000 items (most reservations) are loaded at start. If the database is down the last known state is served (up to 1 hour old) with `X-Cache: stale` and `Warning: 110 - "Response is Stale"`; an item never read before gets `5xx`. Documented contract: **advisory only** — availability shown ≠ availability guaranteed; the hold is the only guarantee. SLO: P99 < 50 ms.
 
 ### `POST /api/v1/payment-webhooks` — gateway webhooks (not a user API)
 

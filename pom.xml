@@ -246,6 +246,10 @@
               <exclude>**/*IntegrationTest.java</exclude>
               <exclude>**/*IT.java</exclude>
             </excludes>
+            <!-- Tests run without Redis unless one asks for it with a property of its own -->
+            <systemPropertyVariables>
+              <platform.redis.enabled>false</platform.redis.enabled>
+            </systemPropertyVariables>
           </configuration>
         </plugin>
 
@@ -261,6 +265,10 @@
               <include>**/*IntegrationTest.java</include>
               <include>**/*IT.java</include>
             </includes>
+            <!-- Tests run without Redis unless one asks for it with a property of its own -->
+            <systemPropertyVariables>
+              <platform.redis.enabled>false</platform.redis.enabled>
+            </systemPropertyVariables>
           </configuration>
           <executions>
             <execution>

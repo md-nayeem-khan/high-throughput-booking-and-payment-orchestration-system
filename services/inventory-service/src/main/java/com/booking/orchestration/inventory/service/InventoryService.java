@@ -9,6 +9,7 @@ import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.booking.orchestration.common.cache.Lookup;
 import com.booking.orchestration.inventory.config.InventoryProperties;
 import com.booking.orchestration.inventory.domain.Inventory;
 import com.booking.orchestration.inventory.domain.InventoryRepository;
@@ -39,11 +40,17 @@ public class InventoryService {
   private final TransactionTemplate transactions;
   private final RetryTemplate conflictRetry;
   private final Clock clock;
+  private final AvailabilityCache availability;
 
   public Inventory get(String itemId) {
     return items
         .findById(itemId)
         .orElseThrow(() -> new InventoryException(ErrorCode.NOT_FOUND, "There is no such item."));
+  }
+
+  /** What to show of an item: cached, and the last known state if the database is down. */
+  public Lookup<ItemSnapshot> availability(String itemId) {
+    return availability.lookup(itemId, () -> get(itemId));
   }
 
   /** Holds units for a booking. Repeating it returns the existing hold. */
@@ -57,6 +64,7 @@ public class InventoryService {
       }
     }
     var item = get(itemId);
+    availability.refresh(item);
     var reservation =
         reservations
             .findByBookingId(bookingId)
@@ -82,6 +90,7 @@ public class InventoryService {
    */
   public void confirm(UUID bookingId, String itemId) {
     if (reservations.confirm(bookingId, itemId) == 1) {
+      availability.refresh(itemId);
       return;
     }
     var reservation =
@@ -100,6 +109,7 @@ public class InventoryService {
   /** Frees the units a booking holds, if any. Units already sold are not freed. */
   public void release(UUID bookingId, String itemId, ReleaseReason reason) {
     if (reservations.release(bookingId, itemId, reason.getOutcome().name()) == 1) {
+      availability.refresh(itemId);
       return;
     }
     reservations
@@ -118,14 +128,17 @@ public class InventoryService {
    * @throws org.springframework.dao.OptimisticLockingFailureException if every attempt lost
    */
   public Inventory changeCapacity(String itemId, int capacity) {
-    return conflictRetry.execute(
-        attempt ->
-            transactions.execute(
-                tx -> {
-                  var item = get(itemId);
-                  item.changeCapacity(capacity, clock.instant());
-                  return items.saveAndFlush(item);
-                }));
+    var changed =
+        conflictRetry.execute(
+            attempt ->
+                transactions.execute(
+                    tx -> {
+                      var item = get(itemId);
+                      item.changeCapacity(capacity, clock.instant());
+                      return items.saveAndFlush(item);
+                    }));
+    availability.refresh(changed);
+    return changed;
   }
 
   private static InventoryException invalidState(InventoryReservation reservation, String action) {
