@@ -25,6 +25,7 @@ import com.booking.orchestration.booking.idempotency.IdempotencyStore;
 import com.booking.orchestration.booking.idempotency.StoredResponse;
 import com.booking.orchestration.booking.inventory.InventoryClient;
 import com.booking.orchestration.booking.inventory.InventoryClient.ReleaseReason;
+import com.booking.orchestration.common.resilience.DatabaseRetry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -62,6 +63,7 @@ public class BookingService {
   private final Clock clock;
 
   /** Holds inventory and records the booking, both under `bookingId`. */
+  @DatabaseRetry
   public StoredResponse create(
       UUID bookingId, String userId, String key, String itemId, int quantity) {
     // A run of this request that already committed must not be judged against its own hold
@@ -140,6 +142,7 @@ public class BookingService {
    *
    * @param expectedVersion if not null, cancel only that version
    */
+  @DatabaseRetry
   public StoredResponse cancel(UUID bookingId, String userId, String key, Long expectedVersion) {
     record Cancelled(String itemId, String body) {}
 

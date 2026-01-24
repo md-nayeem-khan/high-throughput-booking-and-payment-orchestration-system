@@ -154,6 +154,19 @@ Written to the outbox in the transaction that finishes a saga and relayed to Kaf
 
 Per user 100 req/min; per IP 10 k/min; per-item flash-sale admission (capacity doc §2). `429` responses carry `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`. Enforcement at the gateway ([ADR-011](architecture-decision-records.md)); fail-open semantics per [failure-scenarios.md §4.3](failure-scenarios.md).
 
+## Resilience of Internal Calls
+
+Every call a service makes to a dependency is protected the same way, and every part of it is exported to Prometheus (`resilience4j_*`):
+
+| Dependency | Circuit breaker | Retry (exponential backoff + jitter) | Isolation |
+|---|---|---|---|
+| Payment gateway | opens at 50% failures (10 calls, min 5), 30 s open | 3 attempts, only calls that threw | pool of 10 threads, 5 s per attempt |
+| Inventory (from Booking) | opens at 50% failures; refusals (`SOLD_OUT`, `NOT_FOUND`) are answers and do not count | none: a repeat of a reserve is the caller's idempotent retry | pool of 20 threads |
+| Database (`@DatabaseRetry`) | n/a | 3 attempts for deadlocks, lock/query timeouts, lost connections; never inside a transaction | n/a |
+| Kafka (outbox relay, dead letters) | n/a | 5 attempts | n/a |
+
+When the inventory circuit is open or its pool is full, `POST /api/v1/bookings` answers `503 SERVICE_UNAVAILABLE` at once; the same `Idempotency-Key` may be retried (see below).
+
 ## Client Retry Guidance (normative)
 
 - `5xx`/`429`/network error on a mutating call → retry with the **same** `Idempotency-Key`, exponential backoff + jitter (1 s, 2 s, 4 s… cap 30 s), max 5 attempts.

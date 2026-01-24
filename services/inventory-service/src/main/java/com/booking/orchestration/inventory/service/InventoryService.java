@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.booking.orchestration.common.cache.Lookup;
+import com.booking.orchestration.common.resilience.DatabaseRetry;
 import com.booking.orchestration.inventory.config.InventoryProperties;
 import com.booking.orchestration.inventory.domain.Inventory;
 import com.booking.orchestration.inventory.domain.InventoryRepository;
@@ -54,6 +55,7 @@ public class InventoryService {
   }
 
   /** Holds units for a booking. Repeating it returns the existing hold. */
+  @DatabaseRetry
   public Hold reserve(UUID bookingId, String itemId, int quantity) {
     try {
       reservations.reserve(bookingId, itemId, quantity, clock.instant().plus(properties.holdTtl()));
@@ -88,6 +90,7 @@ public class InventoryService {
    * Sells the units a booking holds. Also accepted after the deadline, as long as nothing released
    * the hold. Repeating it has no effect.
    */
+  @DatabaseRetry
   public void confirm(UUID bookingId, String itemId) {
     if (reservations.confirm(bookingId, itemId) == 1) {
       availability.refresh(itemId);
@@ -107,6 +110,7 @@ public class InventoryService {
   }
 
   /** Frees the units a booking holds, if any. Units already sold are not freed. */
+  @DatabaseRetry
   public void release(UUID bookingId, String itemId, ReleaseReason reason) {
     if (reservations.release(bookingId, itemId, reason.getOutcome().name()) == 1) {
       availability.refresh(itemId);

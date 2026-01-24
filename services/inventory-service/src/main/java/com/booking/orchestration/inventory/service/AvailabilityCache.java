@@ -43,7 +43,7 @@ public class AvailabilityCache implements CacheWarmer {
   }
 
   /** Writes the state of an item through to the cache. It never fails the change it follows. */
-  void refresh(Inventory item) {
+  public void refresh(Inventory item) {
     try {
       cache.put(item.getItemId(), ItemSnapshot.of(item));
     } catch (RuntimeException e) {

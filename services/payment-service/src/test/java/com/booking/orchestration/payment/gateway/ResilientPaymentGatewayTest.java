@@ -36,6 +36,7 @@ class ResilientPaymentGatewayTest {
                 attempts,
                 Duration.ofMillis(10),
                 2,
+                0.5,
                 concurrent));
     return gateway;
   }
@@ -216,12 +217,13 @@ class ResilientPaymentGatewayTest {
 
   @Test
   void usesTheDocumentedDefaults() {
-    var defaults = new GatewayProperties(null, null, null, null, null, 0, null, 0, 0);
+    var defaults = new GatewayProperties(null, null, null, null, null, 0, null, 0, 0, 0);
 
     assertThat(defaults.mode()).isEqualTo("simulated");
     assertThat(defaults.timeout()).isEqualTo(Duration.ofSeconds(5));
     assertThat(defaults.maxAttempts()).isEqualTo(3);
     assertThat(defaults.maxConcurrentCalls()).isEqualTo(10);
     assertThat(defaults.backoffMultiplier()).isEqualTo(2.0);
+    assertThat(defaults.jitter()).isEqualTo(0.5);
   }
 }

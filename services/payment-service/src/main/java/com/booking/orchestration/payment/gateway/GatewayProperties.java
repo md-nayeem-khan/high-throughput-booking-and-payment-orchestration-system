@@ -18,6 +18,7 @@ public record GatewayProperties(
     int maxAttempts,
     Duration initialBackoff,
     double backoffMultiplier,
+    double jitter,
     int maxConcurrentCalls) {
 
   public GatewayProperties {
@@ -26,6 +27,7 @@ public record GatewayProperties(
     maxAttempts = maxAttempts <= 0 ? 3 : maxAttempts;
     initialBackoff = initialBackoff == null ? Duration.ofMillis(200) : initialBackoff;
     backoffMultiplier = backoffMultiplier <= 0 ? 2.0 : backoffMultiplier;
+    jitter = jitter <= 0 || jitter > 1 ? 0.5 : jitter;
     maxConcurrentCalls = maxConcurrentCalls <= 0 ? 10 : maxConcurrentCalls;
   }
 }

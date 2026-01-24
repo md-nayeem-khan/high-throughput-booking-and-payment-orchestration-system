@@ -1,8 +1,10 @@
 package com.booking.orchestration.booking.inventory;
 
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -15,6 +17,12 @@ import org.springframework.web.client.RestClientException;
 import com.booking.orchestration.booking.config.BookingProperties;
 import com.booking.orchestration.booking.error.BookingException;
 import com.booking.orchestration.booking.error.ErrorCode;
+import com.booking.orchestration.common.resilience.PlatformResilience;
+
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.bulkhead.ThreadPoolBulkhead;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 
 /** Calls the inventory service. The requests are described in docs/api-contract.md. */
 @Component
@@ -30,9 +38,16 @@ class HttpInventoryClient implements InventoryClient {
   private record ReleaseRequest(UUID bookingId, ReleaseReason reason) {}
 
   private final RestClient http;
+  private final Duration timeout;
+  private final CircuitBreaker breaker;
+  private final ThreadPoolBulkhead bulkhead;
 
-  HttpInventoryClient(RestClient.Builder builder, BookingProperties properties) {
-    var timeout = properties.inventory().timeout();
+  HttpInventoryClient(
+      RestClient.Builder builder, BookingProperties properties, PlatformResilience resilience) {
+    this.timeout = properties.inventory().timeout();
+    this.breaker =
+        resilience.circuitBreaker(PlatformResilience.INVENTORY, HttpInventoryClient::isAnAnswer);
+    this.bulkhead = resilience.bulkhead(PlatformResilience.INVENTORY);
     var factory =
         new JdkClientHttpRequestFactory(
             HttpClient.newBuilder()
@@ -47,8 +62,42 @@ class HttpInventoryClient implements InventoryClient {
             .build();
   }
 
+  /** A refusal is an answer, and says nothing about whether inventory is well. */
+  private static boolean isAnAnswer(Throwable failure) {
+    return failure instanceof BookingException refusal
+        && refusal.getCode() != ErrorCode.SERVICE_UNAVAILABLE;
+  }
+
+  /**
+   * Runs a call on the inventory pool (20 threads) behind its circuit breaker. A circuit that is
+   * open, or a pool that is full, answers at once instead of piling up callers.
+   */
+  private <T> T guarded(Supplier<T> call) {
+    try {
+      return breaker.executeSupplier(
+          () ->
+              PlatformResilience.onBulkhead(
+                  bulkhead, call, timeout.plusSeconds(1), (message, cause) -> unavailable(cause)));
+    } catch (CallNotPermittedException | BulkheadFullException e) {
+      throw unavailable(e);
+    }
+  }
+
   @Override
   public Hold reserve(UUID bookingId, String itemId, int quantity) {
+    return guarded(() -> doReserve(bookingId, itemId, quantity));
+  }
+
+  @Override
+  public void release(UUID bookingId, String itemId, ReleaseReason reason) {
+    guarded(
+        () -> {
+          doRelease(bookingId, itemId, reason);
+          return null;
+        });
+  }
+
+  private Hold doReserve(UUID bookingId, String itemId, int quantity) {
     try {
       var response =
           http.post()
@@ -77,8 +126,7 @@ class HttpInventoryClient implements InventoryClient {
     }
   }
 
-  @Override
-  public void release(UUID bookingId, String itemId, ReleaseReason reason) {
+  private void doRelease(UUID bookingId, String itemId, ReleaseReason reason) {
     try {
       http.post()
           .uri("/api/v1/inventory/{itemId}/release", itemId)

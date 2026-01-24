@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -11,6 +12,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
+import com.booking.orchestration.common.resilience.PlatformResilience;
 import com.booking.orchestration.notification.channel.ChannelSender;
 import com.booking.orchestration.notification.config.NotificationProperties;
 import com.booking.orchestration.notification.domain.Channel;
@@ -19,7 +21,6 @@ import com.booking.orchestration.notification.domain.NotificationLog;
 import com.booking.orchestration.notification.domain.NotificationLogRepository;
 import com.booking.orchestration.notification.domain.NotificationRepository;
 import com.booking.orchestration.notification.domain.NotificationStatus;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.github.resilience4j.core.IntervalFunction;
@@ -44,6 +45,7 @@ public class NotificationDispatcher {
   private final NotificationProperties properties;
   private final ObjectMapper json;
   private final Clock clock;
+  private final Retry kafkaRetry;
 
   NotificationDispatcher(
       NotificationRepository notifications,
@@ -53,7 +55,8 @@ public class NotificationDispatcher {
       KafkaTemplate<String, String> kafka,
       NotificationProperties properties,
       ObjectMapper json,
-      Clock clock) {
+      Clock clock,
+      PlatformResilience resilience) {
     this.notifications = notifications;
     this.attempts = attempts;
     this.senders =
@@ -63,6 +66,7 @@ public class NotificationDispatcher {
     this.properties = properties;
     this.json = json;
     this.clock = clock;
+    this.kafkaRetry = resilience.kafkaRetry();
   }
 
   /** Delivers a notification that is still PENDING; any other is left as it is. */
@@ -149,8 +153,19 @@ public class NotificationDispatcher {
                   "type", notification.getType(),
                   "channel", notification.getChannel(),
                   "error", error));
-      kafka.send(properties.deadLetterTopic(), notification.getId().toString(), record);
-    } catch (JsonProcessingException | RuntimeException e) {
+      // Up to 5 tries: a record that cannot be dead-lettered is lost to everything but the log
+      Retry.decorateCheckedRunnable(
+              kafkaRetry,
+              () ->
+                  kafka
+                      .send(properties.deadLetterTopic(), notification.getId().toString(), record)
+                      .get(10, TimeUnit.SECONDS))
+          .run();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      log.error(
+          "Notification {} failed and was not dead-lettered: interrupted", notification.getId());
+    } catch (Throwable e) {
       log.error("Notification {} failed and could not be dead-lettered", notification.getId(), e);
     }
   }

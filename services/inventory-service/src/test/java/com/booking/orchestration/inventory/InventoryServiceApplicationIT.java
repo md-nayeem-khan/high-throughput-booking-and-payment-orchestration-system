@@ -37,4 +37,13 @@ class InventoryServiceApplicationIT {
     assertThat(metrics.getStatusCode()).isEqualTo(HttpStatus.OK);
     assertThat(metrics.getBody()).contains("hikaricp_connections_max");
   }
+
+  @Test
+  void exposesTheResilienceMetrics() {
+    var metrics = http.getForEntity("/actuator/prometheus", String.class);
+
+    assertThat(metrics.getBody())
+        .contains("resilience4j_retry_calls")
+        .contains("name=\"database\"");
+  }
 }

@@ -43,7 +43,16 @@ class HttpPaymentGatewayTest {
     gateway =
         new HttpPaymentGateway(
             new GatewayProperties(
-                "http", server.baseUrl(), "key_1", "whsec", Duration.ofSeconds(20), 3, null, 2, 10),
+                "http",
+                server.baseUrl(),
+                "key_1",
+                "whsec",
+                Duration.ofSeconds(20),
+                3,
+                null,
+                2,
+                0,
+                10),
             Clock.systemUTC());
   }
 

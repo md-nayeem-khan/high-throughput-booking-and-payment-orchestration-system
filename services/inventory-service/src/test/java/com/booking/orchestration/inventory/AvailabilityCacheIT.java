@@ -28,7 +28,7 @@ import com.booking.orchestration.inventory.service.AvailabilityCache;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /** The availability cache, in memory only; the Redis levels are tried in the common module. */
-@TestPropertySource(properties = "platform.cache.l1-ttl=400ms")
+@TestPropertySource(properties = "platform.cache.l1-ttl=1500ms")
 class AvailabilityCacheIT extends IntegrationTestBase {
 
   @Autowired MockMvc http;
@@ -106,7 +106,7 @@ class AvailabilityCacheIT extends IntegrationTestBase {
     jdbc.update("UPDATE inventory SET total_capacity = 99 WHERE item_id = ?", item);
 
     fetch(item).andExpect(jsonPath("$.available").value(10));
-    Thread.sleep(500);
+    Thread.sleep(1700);
     fetch(item).andExpect(jsonPath("$.available").value(99));
   }
 
@@ -124,7 +124,7 @@ class AvailabilityCacheIT extends IntegrationTestBase {
   void servesTheLastKnownAvailabilityWhenTheDatabaseIsDown() throws Exception {
     createItem(10);
     fetch(item).andExpect(jsonPath("$.available").value(10));
-    Thread.sleep(500);
+    Thread.sleep(1700);
     doThrow(new DataAccessResourceFailureException("connection refused"))
         .when(items)
         .findById(any());

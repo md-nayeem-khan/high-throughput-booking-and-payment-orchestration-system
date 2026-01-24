@@ -31,4 +31,15 @@ class PaymentServiceApplicationIT {
     assertThat(metrics.getStatusCode()).isEqualTo(HttpStatus.OK);
     assertThat(metrics.getBody()).contains("hikaricp_connections_max");
   }
+
+  @Test
+  void exposesTheGatewayResilienceMetrics() {
+    var metrics = http.getForEntity("/actuator/prometheus", String.class).getBody();
+
+    assertThat(metrics)
+        .contains("resilience4j_circuitbreaker_state")
+        .contains("name=\"paymentGateway\"")
+        .contains("resilience4j_bulkhead_queue_capacity")
+        .contains("resilience4j_retry_calls");
+  }
 }

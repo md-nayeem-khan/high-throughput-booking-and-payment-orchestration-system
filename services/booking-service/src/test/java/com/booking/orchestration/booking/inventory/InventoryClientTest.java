@@ -27,6 +27,7 @@ import com.booking.orchestration.booking.config.BookingProperties;
 import com.booking.orchestration.booking.error.BookingException;
 import com.booking.orchestration.booking.error.ErrorCode;
 import com.booking.orchestration.booking.inventory.InventoryClient.ReleaseReason;
+import com.booking.orchestration.common.resilience.PlatformResilience;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
@@ -47,7 +48,9 @@ class InventoryClientTest {
         new BookingProperties(
             null,
             new BookingProperties.Inventory(URI.create(server.baseUrl()), Duration.ofSeconds(3)));
-    client = new HttpInventoryClient(RestClient.builder(), properties);
+    client =
+        new HttpInventoryClient(
+            RestClient.builder(), properties, PlatformResilience.withDefaults());
   }
 
   @AfterEach
@@ -127,5 +130,39 @@ class InventoryClientTest {
   private static void assertRefused(Runnable call, ErrorCode code) {
     var refusal = catchThrowableOfType(call::run, BookingException.class);
     assertThat(refusal.getCode()).isEqualTo(code);
+  }
+
+  @Test
+  void stopsCallingInventoryOnceItKeepsFailing() {
+    server.stubFor(post(RESERVE).willReturn(aResponse().withStatus(500)));
+
+    for (var i = 0; i < 5; i++) {
+      assertThat(
+              catchThrowableOfType(() -> client.reserve(ID, "item-1", 1), BookingException.class)
+                  .getCode())
+          .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+    }
+    var seen = server.getAllServeEvents().size();
+
+    var refused =
+        catchThrowableOfType(() -> client.reserve(ID, "item-1", 1), BookingException.class);
+
+    assertThat(refused.getCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+    // The circuit is open: the sixth call never left the service
+    assertThat(server.getAllServeEvents()).hasSize(seen);
+  }
+
+  @Test
+  void refusalsAreAnswersAndNeverOpenTheCircuit() {
+    server.stubFor(post(RESERVE).willReturn(aResponse().withStatus(409)));
+
+    for (var i = 0; i < 20; i++) {
+      assertThat(
+              catchThrowableOfType(() -> client.reserve(ID, "item-1", 1), BookingException.class)
+                  .getCode())
+          .isEqualTo(ErrorCode.SOLD_OUT);
+    }
+
+    assertThat(server.getAllServeEvents()).hasSize(20);
   }
 }
