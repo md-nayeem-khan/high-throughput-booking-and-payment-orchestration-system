@@ -48,6 +48,13 @@ public interface PaymentGateway {
   Result status(String reference);
 
   /**
+   * Whether the gateway can be reached at all, for health checks. Not a statement about its state.
+   */
+  default boolean reachable() {
+    return true;
+  }
+
+  /**
    * Whether a webhook really came from the gateway.
    *
    * @param signatureHeader the signature header of the request, as received

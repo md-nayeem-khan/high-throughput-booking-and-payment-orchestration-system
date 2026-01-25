@@ -31,7 +31,12 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
 /** The whole service on a real Postgres, with a stand-in identity provider and inventory. */
-@SpringBootTest(properties = "booking.expiry.interval=PT1H")
+@SpringBootTest(
+    properties = {
+      "booking.expiry.interval=PT1H",
+      "booking.queue.interval=PT1H",
+      "booking.queue.enabled=false"
+    })
 @AutoConfigureMockMvc
 abstract class IntegrationTestBase {
 

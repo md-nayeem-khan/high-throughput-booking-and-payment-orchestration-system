@@ -52,11 +52,11 @@ public class Booking {
   @Enumerated(EnumType.STRING)
   private StatusReason statusReason;
 
-  @Column(nullable = false, updatable = false)
-  private long amountMinor;
+  /** Null while the booking is queued: nothing is held yet, so there is no price. */
+  private Long amountMinor;
 
   @JdbcTypeCode(SqlTypes.CHAR)
-  @Column(nullable = false, updatable = false, length = 3)
+  @Column(length = 3)
   private String currency;
 
   @Column(nullable = false)
@@ -65,7 +65,6 @@ public class Booking {
   @Column(nullable = false)
   private boolean paymentInFlight;
 
-  @Column(nullable = false, updatable = false)
   private Instant expiresAt;
 
   @Version private Long version;
@@ -100,6 +99,42 @@ public class Booking {
     return booking;
   }
 
+  /** A booking accepted without a hold, because inventory could not be asked. */
+  public static Booking queued(UUID id, String userId, String itemId, int quantity, Instant now) {
+    var booking = new Booking();
+    booking.id = id;
+    booking.userId = userId;
+    booking.itemId = itemId;
+    booking.quantity = quantity;
+    booking.status = BookingStatus.QUEUED;
+    booking.createdAt = toStored(now);
+    booking.updatedAt = booking.createdAt;
+    return booking;
+  }
+
+  /** Inventory has now been held: the queued booking gets its price and starts waiting for pay. */
+  public boolean price(long amountMinor, String currency, Instant expiresAt, Instant now) {
+    if (status == BookingStatus.PENDING_PAYMENT) {
+      return false;
+    }
+    requireStatus(BookingStatus.QUEUED, "priced");
+    this.amountMinor = amountMinor;
+    this.currency = currency;
+    this.expiresAt = toStored(expiresAt);
+    moveTo(BookingStatus.PENDING_PAYMENT, null, now);
+    return true;
+  }
+
+  /** Gives up on a queued booking that could not be held in time. */
+  public boolean abandon(StatusReason reason, Instant now) {
+    if (status == BookingStatus.EXPIRED) {
+      return false;
+    }
+    requireStatus(BookingStatus.QUEUED, "abandoned");
+    moveTo(BookingStatus.EXPIRED, reason, now);
+    return true;
+  }
+
   /** Payment succeeded. Expiry is moot by then, so a late confirmation is accepted. */
   public boolean confirm(Instant now) {
     if (status == BookingStatus.CONFIRMED) {
@@ -123,7 +158,9 @@ public class Booking {
     if (status == BookingStatus.CANCELLED) {
       return false;
     }
-    requireStatus(BookingStatus.PENDING_PAYMENT, "cancelled");
+    if (status != BookingStatus.QUEUED) {
+      requireStatus(BookingStatus.PENDING_PAYMENT, "cancelled");
+    }
     requireNoPaymentInFlight();
     moveTo(BookingStatus.CANCELLED, StatusReason.USER_CANCELLED, now);
     return true;
@@ -154,7 +191,7 @@ public class Booking {
   }
 
   public int paymentAttemptsRemaining() {
-    return MAX_PAYMENT_ATTEMPTS - paymentAttempts;
+    return status == BookingStatus.QUEUED ? 0 : MAX_PAYMENT_ATTEMPTS - paymentAttempts;
   }
 
   private void requireStatus(BookingStatus required, String action) {

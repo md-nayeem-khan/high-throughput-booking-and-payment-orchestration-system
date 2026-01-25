@@ -31,9 +31,13 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
   /** Holds that still count towards the limits; one being paid for counts past its deadline. */
   @Query(
-      "SELECT b.itemId FROM Booking b WHERE b.userId = :userId AND b.status = PENDING_PAYMENT"
-          + " AND (b.expiresAt > :now OR b.paymentInFlight = true)")
+      "SELECT b.itemId FROM Booking b WHERE b.userId = :userId AND (b.status = QUEUED OR"
+          + " (b.status = PENDING_PAYMENT AND (b.expiresAt > :now OR b.paymentInFlight = true)))")
   List<String> findHeldItemIds(@Param("userId") String userId, @Param("now") Instant now);
+
+  /** Bookings waiting for inventory, oldest first. */
+  @Query("SELECT b.id FROM Booking b WHERE b.status = QUEUED ORDER BY b.createdAt")
+  List<UUID> findQueuedIds(Limit limit);
 
   /** Overdue holds nothing is paying for. Those being paid for are the orchestrator's to expire. */
   @Query(

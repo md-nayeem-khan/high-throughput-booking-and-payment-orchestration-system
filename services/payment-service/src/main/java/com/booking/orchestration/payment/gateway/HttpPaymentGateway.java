@@ -14,6 +14,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 /**
  * Talks to a provider over a JSON API: `POST /v1/authorizations`, `/v1/captures`, `/v1/voids`,
@@ -92,6 +93,16 @@ class HttpPaymentGateway implements PaymentGateway {
       return toResult(answer);
     } catch (HttpStatusCodeException e) {
       return fromError(e);
+    }
+  }
+
+  /** Any HTTP answer, even a refusal of the request, shows that the provider is there. */
+  @Override
+  public boolean reachable() {
+    try {
+      return Boolean.TRUE.equals(client.head().uri("/").exchange((request, response) -> true));
+    } catch (RestClientException e) {
+      return false;
     }
   }
 

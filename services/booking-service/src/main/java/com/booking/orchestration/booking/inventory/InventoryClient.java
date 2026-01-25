@@ -26,5 +26,15 @@ public interface InventoryClient {
    */
   Hold reserve(UUID bookingId, String itemId, int quantity);
 
+  /** What is left of an item, as advice only. */
+  record Availability(int available, boolean stale) {}
+
+  /**
+   * Looks up an item's availability for a caller, with their own `Authorization` header.
+   *
+   * @throws com.booking.orchestration.booking.error.BookingException SERVICE_UNAVAILABLE
+   */
+  Availability availability(String itemId, String authorization);
+
   void release(UUID bookingId, String itemId, ReleaseReason reason);
 }

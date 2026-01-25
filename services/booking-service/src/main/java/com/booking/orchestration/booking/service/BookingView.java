@@ -1,6 +1,7 @@
 package com.booking.orchestration.booking.service;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import com.booking.orchestration.booking.domain.Booking;
@@ -22,7 +23,16 @@ public record BookingView(
     Instant createdAt,
     PaymentStatus paymentStatus,
     int paymentAttemptsRemaining,
-    Links links) {
+    Links links,
+    Item item,
+    List<String> missing) {
+
+  public BookingView {
+    missing = missing == null ? null : List.copyOf(missing);
+  }
+
+  /** Live availability of the booked item; shown on request, and only if inventory answers. */
+  public record Item(int available, boolean stale) {}
 
   public record Money(long amountMinor, String currency) {}
 
@@ -38,11 +48,48 @@ public record BookingView(
         booking.getStatusReason(),
         booking.getItemId(),
         booking.getQuantity(),
-        new Money(booking.getAmountMinor(), booking.getCurrency()),
+        booking.getAmountMinor() == null
+            ? null
+            : new Money(booking.getAmountMinor(), booking.getCurrency()),
         booking.getExpiresAt(),
         booking.getCreatedAt(),
         booking.paymentStatus(),
         booking.paymentAttemptsRemaining(),
-        new Links(self, payable ? self + "/payment" : null));
+        new Links(self, payable ? self + "/payment" : null),
+        null,
+        null);
+  }
+
+  /** The same booking with the item's availability, or marked as missing it. */
+  public BookingView withItem(Item found) {
+    return found == null
+        ? new BookingView(
+            bookingId,
+            status,
+            statusReason,
+            itemId,
+            quantity,
+            amount,
+            expiresAt,
+            createdAt,
+            paymentStatus,
+            paymentAttemptsRemaining,
+            links,
+            null,
+            List.of("item"))
+        : new BookingView(
+            bookingId,
+            status,
+            statusReason,
+            itemId,
+            quantity,
+            amount,
+            expiresAt,
+            createdAt,
+            paymentStatus,
+            paymentAttemptsRemaining,
+            links,
+            found,
+            null);
   }
 }

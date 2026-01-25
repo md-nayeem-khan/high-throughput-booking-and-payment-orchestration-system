@@ -73,6 +73,8 @@ Request: `{ "itemId": "...", "quantity": 2 }` · Success `201`:
 }
 ```
 
+**Queued (`202`).** If Inventory cannot be reached (circuit open, pool full, timeout) the booking is still accepted: the response is `202` with `status: QUEUED`, no `amount` and no `expiresAt`, plus `Location`. A queued booking counts against the hold limits. The service retries the hold in the background (`booking.queue.interval`, 15 s); on success the booking becomes `PENDING_PAYMENT` with its price and deadline, and the client sees it by polling `GET`. If the item sold out meanwhile, or `booking.queue.max-wait` (15 min) passes, it becomes `EXPIRED` with `statusReason` `SOLD_OUT` or `QUEUE_TIMEOUT`. It may be cancelled while queued. A repeat with the same `Idempotency-Key` replays the `202`.
+
 Errors: `SOLD_OUT` 409, `HOLD_LIMIT_EXCEEDED` 409, `VALIDATION_FAILED` 400, `RATE_LIMITED` 429 (flash-sale admission also returns 429 with jittered `Retry-After` 1–3 s). SLO: P99 < 300 ms.
 
 ### `POST /api/v1/bookings/{id}/payment` — initiate payment attempt
@@ -89,6 +91,8 @@ Errors: `INVALID_STATE` 409 (expired/cancelled/already confirmed/attempts exhaus
 ### `GET /api/v1/bookings/{id}` — status (the polling target)
 
 `200` with the booking, current `paymentStatus` (`NONE | PROCESSING | DECLINED | CONFIRMED`), `paymentAttemptsRemaining`, `expiresAt`, and `ETag` (the booking `version`). Responses during `PROCESSING` include `Retry-After` (2 s normally; may rise to 5 s under load — clients must honor it). Declines surface here as data (`paymentStatus: DECLINED`, `declineReason`), not as HTTP errors — the `202` was already accepted. Reads are served from the status projection / primary per [capacity-and-slo.md §5](capacity-and-slo.md).
+
+`?include=item` adds `item: {available, stale}`, the live availability of the booked item from Inventory. If Inventory cannot answer, the booking is returned with `206 Partial Content`, no `item`, and `missing: ["item"]`; everything else in the body is complete. A `QUEUED` booking carries `Retry-After`.
 
 ### `GET /api/v1/bookings?cursor=…&limit=50` — history (cursor pagination)
 
@@ -166,6 +170,18 @@ Every call a service makes to a dependency is protected the same way, and every 
 | Kafka (outbox relay, dead letters) | n/a | 5 attempts | n/a |
 
 When the inventory circuit is open or its pool is full, `POST /api/v1/bookings` answers `503 SERVICE_UNAVAILABLE` at once; the same `Idempotency-Key` may be retried (see below).
+
+## Health, Shutdown and Degraded Modes
+
+| Endpoint | Meaning | Contents |
+|---|---|---|
+| `/actuator/health/liveness` | the process works; never depends on a dependency, so an outage restarts no pod | `livenessState` |
+| `/actuator/health/readiness` | can serve: out of rotation while starting or shutting down | `readinessState`, `db`; Notification and Orchestration also `kafka` |
+| `/actuator/health/dependencies` | every dependency by name, for dashboards and alerts | `db`, `redis`, `kafka`, `paymentGateway` (Payment only: DOWN when its circuit is open or the provider does not answer) |
+
+Redis and the payment gateway are not in readiness on purpose: the services run without them (cache misses; fast `503`s), so their outage must not remove every pod. Shutdown is graceful: readiness turns `REFUSING_TRAFFIC`, requests in flight finish (up to 30 s), then the pod stops (`preStop` sleep 10 s, `terminationGracePeriodSeconds` 60). Manifests: `infrastructure/k8s/services.yaml`.
+
+Fallbacks: stale availability when the database is down (`X-Cache: stale`, `Warning: 110`); `202 QUEUED` bookings when Inventory is down; `206` for a booking whose item cannot be shown.
 
 ## Client Retry Guidance (normative)
 

@@ -37,6 +37,11 @@ class StubInventoryClient implements InventoryClient {
   }
 
   @Override
+  public Availability availability(String itemId, String authorization) {
+    return new Availability("sold-out".equals(itemId) ? 0 : 100, false);
+  }
+
+  @Override
   public void release(UUID bookingId, String itemId, ReleaseReason reason) {
     log.info("Released the stub hold of booking {} ({})", bookingId, reason);
   }

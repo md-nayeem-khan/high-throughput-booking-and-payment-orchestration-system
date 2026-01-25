@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,8 @@ class HttpInventoryClient implements InventoryClient {
   private record Money(long amountMinor, String currency) {}
 
   private record ReserveResponse(Money unitPrice, Instant expiresAt) {}
+
+  private record AvailabilityResponse(int available) {}
 
   private record ReleaseRequest(UUID bookingId, ReleaseReason reason) {}
 
@@ -89,6 +92,11 @@ class HttpInventoryClient implements InventoryClient {
   }
 
   @Override
+  public Availability availability(String itemId, String authorization) {
+    return guarded(() -> doAvailability(itemId, authorization));
+  }
+
+  @Override
   public void release(UUID bookingId, String itemId, ReleaseReason reason) {
     guarded(
         () -> {
@@ -117,6 +125,28 @@ class HttpInventoryClient implements InventoryClient {
         throw new BookingException(
             ErrorCode.SOLD_OUT, "Not enough units of the item are available.", e);
       }
+      if (e.getStatusCode() == HttpStatus.NOT_FOUND) {
+        throw new BookingException(ErrorCode.NOT_FOUND, "There is no such item.", e);
+      }
+      throw unavailable(e);
+    } catch (RestClientException e) {
+      throw unavailable(e);
+    }
+  }
+
+  private Availability doAvailability(String itemId, String authorization) {
+    try {
+      var request = http.get().uri("/api/v1/inventory/{itemId}", itemId);
+      if (authorization != null) {
+        request = request.header(HttpHeaders.AUTHORIZATION, authorization);
+      }
+      var response = request.retrieve().toEntity(AvailabilityResponse.class);
+      var body = response.getBody();
+      if (body == null) {
+        throw unavailable(null);
+      }
+      return new Availability(body.available(), response.getHeaders().containsKey("X-Cache"));
+    } catch (HttpClientErrorException e) {
       if (e.getStatusCode() == HttpStatus.NOT_FOUND) {
         throw new BookingException(ErrorCode.NOT_FOUND, "There is no such item.", e);
       }

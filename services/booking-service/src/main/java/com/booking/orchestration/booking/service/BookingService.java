@@ -18,6 +18,7 @@ import com.booking.orchestration.booking.domain.Booking;
 import com.booking.orchestration.booking.domain.BookingHistory;
 import com.booking.orchestration.booking.domain.BookingHistoryRepository;
 import com.booking.orchestration.booking.domain.BookingRepository;
+import com.booking.orchestration.booking.domain.BookingStatus;
 import com.booking.orchestration.booking.domain.StatusReason;
 import com.booking.orchestration.booking.error.BookingException;
 import com.booking.orchestration.booking.error.ErrorCode;
@@ -43,6 +44,7 @@ public class BookingService {
 
   private static final int CREATED = 201;
   private static final int OK = 200;
+  private static final int ACCEPTED = 202;
 
   /** A page of a user's history; `nextCursor` is null on the last one. */
   public record Page(List<BookingView> items, String nextCursor) {
@@ -71,7 +73,16 @@ public class BookingService {
       // Refuse early, before holding anything; checked again under a lock below
       requireWithinHoldLimit(userId, itemId);
     }
-    var hold = inventory.reserve(bookingId, itemId, quantity);
+    InventoryClient.Hold hold;
+    try {
+      hold = inventory.reserve(bookingId, itemId, quantity);
+    } catch (BookingException e) {
+      if (e.getCode() == ErrorCode.SERVICE_UNAVAILABLE && properties.queue().enabled()) {
+        // Inventory cannot be asked: take the booking now and hold the units when it can
+        return enqueue(bookingId, userId, key, itemId, quantity);
+      }
+      throw e;
+    }
     if (hold.unitPriceMinor() <= 0) {
       throw new BookingException(ErrorCode.SERVICE_UNAVAILABLE, "The item has no valid price.");
     }
@@ -105,6 +116,82 @@ public class BookingService {
     } catch (BookingException e) {
       releaseQuietly(bookingId, itemId, ReleaseReason.COMPENSATION);
       throw e;
+    }
+  }
+
+  /** Accepts a booking without a hold. The same booking id is used when the hold is made later. */
+  private StoredResponse enqueue(
+      UUID bookingId, String userId, String key, String itemId, int quantity) {
+    log.warn("Inventory is unavailable; queueing booking {}", bookingId);
+    return transactions.execute(
+        tx -> {
+          lockHoldsOf(userId);
+          if (bookings.existsById(bookingId)) {
+            var stored = idempotency.find(userId, key).orElseThrow();
+            return new StoredResponse(stored.responseStatus(), stored.responseBody(), true);
+          }
+          requireWithinHoldLimit(userId, itemId);
+          var booking =
+              bookings.saveAndFlush(
+                  Booking.queued(bookingId, userId, itemId, quantity, clock.instant()));
+          history.save(BookingHistory.of(booking, null));
+          var body = toJson(BookingView.of(booking));
+          idempotency.complete(userId, key, ACCEPTED, body);
+          return new StoredResponse(ACCEPTED, body, false);
+        });
+  }
+
+  /**
+   * Tries to hold the inventory of a queued booking. Returns whether it left the queue; false means
+   * inventory is still unreachable.
+   */
+  public boolean promote(UUID bookingId) {
+    var booking = bookings.findById(bookingId).orElse(null);
+    if (booking == null || booking.getStatus() != BookingStatus.QUEUED) {
+      return false;
+    }
+    if (booking.getCreatedAt().plus(properties.queue().maxWait()).isBefore(clock.instant())) {
+      abandon(booking, StatusReason.QUEUE_TIMEOUT);
+      return true;
+    }
+    InventoryClient.Hold hold;
+    try {
+      hold = inventory.reserve(bookingId, booking.getItemId(), booking.getQuantity());
+    } catch (BookingException e) {
+      if (e.getCode() == ErrorCode.SOLD_OUT || e.getCode() == ErrorCode.NOT_FOUND) {
+        abandon(booking, StatusReason.SOLD_OUT);
+        return true;
+      }
+      return false;
+    }
+    try {
+      var amount = Math.multiplyExact(hold.unitPriceMinor(), booking.getQuantity());
+      transition(bookingId, (b, now) -> b.price(amount, hold.currency(), hold.expiresAt(), now));
+      return true;
+    } catch (BookingException e) {
+      // Cancelled while it was being held
+      releaseQuietly(bookingId, booking.getItemId(), ReleaseReason.COMPENSATION);
+      return false;
+    }
+  }
+
+  private void abandon(Booking booking, StatusReason reason) {
+    try {
+      transition(booking.getId(), (b, now) -> b.abandon(reason, now));
+    } catch (BookingException e) {
+      return; // no longer queued
+    }
+    // An earlier reserve may have succeeded without our hearing of it
+    releaseQuietly(booking.getId(), booking.getItemId(), ReleaseReason.EXPIRY);
+  }
+
+  /** Adds the item's live availability; null if inventory cannot say. */
+  public BookingView.Item itemOf(Booking booking, String authorization) {
+    try {
+      var found = inventory.availability(booking.getItemId(), authorization);
+      return new BookingView.Item(found.available(), found.stale());
+    } catch (BookingException e) {
+      return null;
     }
   }
 

@@ -34,8 +34,16 @@ server:
 platform:
   redis:
     enabled: false
+  health:
+    kafka:
+      enabled: true      # these services live on Kafka, so they are not ready without it
 
 management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,kafka
   endpoints:
     web:
       exposure:

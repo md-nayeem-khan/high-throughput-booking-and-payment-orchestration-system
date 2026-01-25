@@ -7,7 +7,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("booking")
-public record BookingProperties(HoldLimit holdLimit, Inventory inventory) {
+public record BookingProperties(
+    HoldLimit holdLimit, Inventory inventory, @DefaultValue Queue queue) {
+
+  /** Bookings accepted while inventory is down, and for how long they may wait for it. */
+  public record Queue(
+      @DefaultValue("true") boolean enabled, @DefaultValue("15m") Duration maxWait) {}
 
   public record HoldLimit(@DefaultValue("3") int perUser, @DefaultValue("1") int perItem) {}
 

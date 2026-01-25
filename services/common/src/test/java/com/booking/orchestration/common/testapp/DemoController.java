@@ -4,8 +4,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.booking.orchestration.common.idempotency.Idempotent;
@@ -19,6 +21,17 @@ public class DemoController {
   public record Receipt(int number, String item) {}
 
   public static final AtomicInteger RUNS = new AtomicInteger();
+
+  /** How many slow requests have begun, so that a test can wait until one is in flight. */
+  public static final AtomicInteger SLOW_STARTED = new AtomicInteger();
+
+  /** A request that takes a while, to see what a shutdown does to it. */
+  @GetMapping("/demo/slow")
+  public String slow(@RequestParam long millis) throws InterruptedException {
+    SLOW_STARTED.incrementAndGet();
+    Thread.sleep(millis);
+    return "done";
+  }
 
   @PostMapping("/demo/entity")
   @Idempotent

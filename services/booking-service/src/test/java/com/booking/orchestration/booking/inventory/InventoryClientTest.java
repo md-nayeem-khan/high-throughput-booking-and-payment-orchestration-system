@@ -1,7 +1,10 @@
 package com.booking.orchestration.booking.inventory;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -47,7 +50,8 @@ class InventoryClientTest {
     var properties =
         new BookingProperties(
             null,
-            new BookingProperties.Inventory(URI.create(server.baseUrl()), Duration.ofSeconds(3)));
+            new BookingProperties.Inventory(URI.create(server.baseUrl()), Duration.ofSeconds(3)),
+            new BookingProperties.Queue(true, Duration.ofMinutes(15)));
     client =
         new HttpInventoryClient(
             RestClient.builder(), properties, PlatformResilience.withDefaults());
@@ -116,6 +120,46 @@ class InventoryClientTest {
         () -> client.release(ID, "item-1", ReleaseReason.EXPIRY), ErrorCode.SERVICE_UNAVAILABLE);
   }
 
+  private static final String ITEM = "/api/v1/inventory/item-1";
+
+  @Test
+  void showsAvailabilityWithTheCallersOwnToken() {
+    server.stubFor(
+        get(urlEqualTo(ITEM)).willReturn(okJson("{\"itemId\":\"item-1\",\"available\":7}")));
+
+    var found = client.availability("item-1", "Bearer abc");
+
+    assertThat(found).isEqualTo(new InventoryClient.Availability(7, false));
+    server.verify(
+        getRequestedFor(urlEqualTo(ITEM)).withHeader("Authorization", equalTo("Bearer abc")));
+  }
+
+  @Test
+  void saysWhenInventoryAnsweredFromItsCache() {
+    server.stubFor(
+        get(urlEqualTo(ITEM))
+            .willReturn(okJson("{\"available\":3}").withHeader("X-Cache", "stale")));
+
+    assertThat(client.availability("item-1", null))
+        .isEqualTo(new InventoryClient.Availability(3, true));
+    server.verify(getRequestedFor(urlEqualTo(ITEM)).withoutHeader("Authorization"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"404, NOT_FOUND", "401, SERVICE_UNAVAILABLE", "500, SERVICE_UNAVAILABLE"})
+  void translatesAvailabilityFailures(int status, ErrorCode expected) {
+    server.stubFor(get(urlEqualTo(ITEM)).willReturn(aResponse().withStatus(status)));
+
+    assertRefused(() -> client.availability("item-1", "Bearer abc"), expected);
+  }
+
+  @Test
+  void anEmptyAvailabilityAnswerIsNoAnswer() {
+    server.stubFor(get(urlEqualTo(ITEM)).willReturn(aResponse().withStatus(200)));
+
+    assertRefused(() -> client.availability("item-1", null), ErrorCode.SERVICE_UNAVAILABLE);
+  }
+
   @Test
   void theStubSellsEverythingExceptSoldOut() {
     var clock = Clock.fixed(Instant.parse("2026-01-01T12:00:00Z"), ZoneOffset.UTC);
@@ -125,6 +169,8 @@ class InventoryClientTest {
         .isEqualTo(Instant.parse("2026-01-01T12:10:00Z"));
     assertRefused(() -> stub.reserve(ID, "sold-out", 1), ErrorCode.SOLD_OUT);
     stub.release(ID, "anything", ReleaseReason.USER_CANCELLED);
+    assertThat(stub.availability("anything", null).available()).isPositive();
+    assertThat(stub.availability("sold-out", null).available()).isZero();
   }
 
   private static void assertRefused(Runnable call, ErrorCode code) {

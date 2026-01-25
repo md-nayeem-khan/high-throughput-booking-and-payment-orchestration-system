@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.booking.orchestration.booking.domain.BookingStatus;
 import com.booking.orchestration.booking.domain.PaymentStatus;
 import com.booking.orchestration.booking.error.BookingException;
 import com.booking.orchestration.booking.error.ErrorCode;
@@ -58,6 +59,10 @@ class BookingController {
       description = "Held",
       content = @Content(schema = @Schema(implementation = BookingView.class)))
   @ApiResponse(
+      responseCode = "202",
+      description = "Queued: inventory is unreachable; the hold is made when it returns",
+      content = @Content(schema = @Schema(implementation = BookingView.class)))
+  @ApiResponse(
       responseCode = "400",
       description = "VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED",
       content = @Content(mediaType = PROBLEM))
@@ -91,11 +96,12 @@ class BookingController {
             UUID.randomUUID(),
             id -> bookings.create(id, user.getName(), key, body.itemId(), body.quantity()));
     var result = toResponse(response);
-    if (response.status() != HttpStatus.CREATED.value()) {
+    var status = HttpStatus.resolve(response.status());
+    if (status != HttpStatus.CREATED && status != HttpStatus.ACCEPTED) {
       return result;
     }
     // A replay carries the id of the first request, not the one just drawn
-    return ResponseEntity.status(HttpStatus.CREATED)
+    return ResponseEntity.status(status)
         .headers(result.getHeaders())
         .location(URI.create("/api/v1/bookings/" + bookings.idIn(response.body())))
         .body(result.getBody());
@@ -105,16 +111,34 @@ class BookingController {
   @Operation(summary = "Get one of your bookings; poll this for the payment outcome")
   @ApiResponse(responseCode = "200", description = "The booking; ETag is its version")
   @ApiResponse(
+      responseCode = "206",
+      description = "include=item was asked for but inventory could not answer: `missing` lists it")
+  @ApiResponse(
       responseCode = "404",
       description = "NOT_FOUND",
       content = @Content(mediaType = PROBLEM))
-  ResponseEntity<BookingView> get(Principal user, @PathVariable("id") UUID id) {
+  ResponseEntity<BookingView> get(
+      Principal user,
+      @PathVariable("id") UUID id,
+      @RequestParam(name = "include", required = false) String include,
+      @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
     var booking = bookings.get(id, user.getName());
-    var response = ResponseEntity.ok().eTag("\"" + booking.getVersion() + "\"");
-    if (booking.paymentStatus() == PaymentStatus.PROCESSING) {
+    var view = BookingView.of(booking);
+    var status = HttpStatus.OK;
+    if ("item".equals(include)) {
+      var item = bookings.itemOf(booking, authorization);
+      view = view.withItem(item);
+      if (item == null) {
+        // The booking itself is complete; only the part that lives in inventory is missing
+        status = HttpStatus.PARTIAL_CONTENT;
+      }
+    }
+    var response = ResponseEntity.status(status).eTag("\"" + booking.getVersion() + "\"");
+    if (booking.paymentStatus() == PaymentStatus.PROCESSING
+        || booking.getStatus() == BookingStatus.QUEUED) {
       response.header(HttpHeaders.RETRY_AFTER, "2");
     }
-    return response.body(BookingView.of(booking));
+    return response.body(view);
   }
 
   @GetMapping
