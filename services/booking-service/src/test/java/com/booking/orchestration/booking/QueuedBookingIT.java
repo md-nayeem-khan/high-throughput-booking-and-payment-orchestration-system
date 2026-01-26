@@ -25,6 +25,7 @@ import com.booking.orchestration.common.resilience.PlatformResilience;
 import com.github.tomakehurst.wiremock.client.WireMock;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.core.instrument.MeterRegistry;
 
 /** What the service does while inventory is down: queue the booking, and show what it can. */
 @TestPropertySource(properties = {"booking.queue.enabled=true", "booking.queue.max-wait=15m"})
@@ -33,6 +34,7 @@ class QueuedBookingIT extends IntegrationTestBase {
   @Autowired BookingService service;
   @Autowired QueuedBookingSweep sweep;
   @Autowired CircuitBreakerRegistry breakers;
+  @Autowired MeterRegistry meters;
 
   /** Failures of one test must not leave the circuit open for the next. */
   @BeforeEach
@@ -152,5 +154,43 @@ class QueuedBookingIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.bookingId").value(id.toString()))
         .andExpect(jsonPath("$.missing[0]").value("item"))
         .andExpect(jsonPath("$.item").doesNotExist());
+  }
+
+  private double count(String name, String tag, String value) {
+    var counter = meters.find(name).tag(tag, value).counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  @Test
+  void countsWhatBecomesOfEachRequestAndTheQueue() throws Exception {
+    var queued = count("booking.requests", "outcome", "queued");
+    var created = count("booking.requests", "outcome", "created");
+    var promoted = count("booking.queue.promoted", "result", "promoted");
+    var statusQueued = count("booking.status.changes", "to", "QUEUED");
+
+    inventoryDown();
+    create("m-1", "item-m1", 1).andExpect(status().isAccepted());
+    sweep.run();
+    assertThat(meters.get("booking.queue.depth").gauge().value()).isGreaterThanOrEqualTo(1);
+
+    stubReserve(Instant.now().plusSeconds(600));
+    sweep.run();
+    book("item-m2");
+
+    assertThat(count("booking.requests", "outcome", "queued")).isEqualTo(queued + 1);
+    assertThat(count("booking.requests", "outcome", "created")).isEqualTo(created + 1);
+    assertThat(count("booking.queue.promoted", "result", "promoted"))
+        .isGreaterThanOrEqualTo(promoted + 1);
+    assertThat(count("booking.status.changes", "to", "QUEUED")).isEqualTo(statusQueued + 1);
+  }
+
+  @Test
+  void countsARefusalByItsReason() throws Exception {
+    var before = count("booking.requests", "outcome", "sold_out");
+    INVENTORY.stubFor(post(urlPathMatching(".*/reserve")).willReturn(aResponse().withStatus(409)));
+
+    create("m-2", "item-m3", 1).andExpect(status().isConflict());
+
+    assertThat(count("booking.requests", "outcome", "sold_out")).isEqualTo(before + 1);
   }
 }

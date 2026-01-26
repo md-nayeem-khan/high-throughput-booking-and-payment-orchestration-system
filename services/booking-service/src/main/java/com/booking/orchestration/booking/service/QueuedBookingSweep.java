@@ -5,6 +5,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.booking.orchestration.booking.domain.BookingRepository;
+import com.booking.orchestration.booking.domain.BookingStatus;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,11 +23,20 @@ public class QueuedBookingSweep {
 
   private final BookingRepository bookings;
   private final BookingService service;
+  private final BookingMetrics metrics;
 
   @Scheduled(
       fixedDelayString = "${booking.queue.interval:PT15S}",
       initialDelayString = "${booking.queue.interval:PT15S}")
   public void run() {
+    try {
+      settle();
+    } finally {
+      metrics.queueDepth(bookings.countByStatus(BookingStatus.QUEUED));
+    }
+  }
+
+  private void settle() {
     for (var id : bookings.findQueuedIds(Limit.of(BATCH))) {
       try {
         if (!service.promote(id)) {

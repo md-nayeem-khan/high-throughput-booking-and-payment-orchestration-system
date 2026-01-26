@@ -20,6 +20,8 @@ import com.booking.orchestration.inventory.domain.ReservationStatus;
 import com.booking.orchestration.inventory.error.ErrorCode;
 import com.booking.orchestration.inventory.error.InventoryException;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 
 /**
@@ -42,6 +44,7 @@ public class InventoryService {
   private final RetryTemplate conflictRetry;
   private final Clock clock;
   private final AvailabilityCache availability;
+  private final MeterRegistry meters;
 
   public Inventory get(String itemId) {
     return items
@@ -57,10 +60,29 @@ public class InventoryService {
   /** Holds units for a booking. Repeating it returns the existing hold. */
   @DatabaseRetry
   public Hold reserve(UUID bookingId, String itemId, int quantity) {
+    var timer = Timer.start(meters);
+    var outcome = "reserved";
+    try {
+      return hold(bookingId, itemId, quantity);
+    } catch (InventoryException e) {
+      outcome = e.getCode() == ErrorCode.SOLD_OUT ? "sold_out" : "rejected";
+      if (e.getCode() == ErrorCode.SOLD_OUT) {
+        // Demand beyond supply: how contended the items are
+        meters.counter("inventory.contention", "kind", "sold_out").increment();
+      }
+      throw e;
+    } finally {
+      meters.counter("inventory.reservations", "outcome", outcome).increment();
+      timer.stop(meters.timer("inventory.reserve", "outcome", outcome));
+    }
+  }
+
+  private Hold hold(UUID bookingId, String itemId, int quantity) {
     try {
       reservations.reserve(bookingId, itemId, quantity, clock.instant().plus(properties.holdTtl()));
     } catch (DataIntegrityViolationException e) {
       // Expected only when a simultaneous call reserved for this booking
+      meters.counter("inventory.contention", "kind", "duplicate_request").increment();
       if (reservations.findByBookingId(bookingId).isEmpty()) {
         throw e;
       }

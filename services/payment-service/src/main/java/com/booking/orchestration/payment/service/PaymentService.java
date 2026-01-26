@@ -2,6 +2,7 @@ package com.booking.orchestration.payment.service;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -28,6 +29,7 @@ import com.booking.orchestration.payment.idempotency.StoredResponse;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -73,6 +75,7 @@ public class PaymentService {
   private final TransactionTemplate tx;
   private final ObjectMapper json;
   private final Clock clock;
+  private final MeterRegistry meters;
 
   /** The scope of the idempotency keys of a user's authorizations. */
   public static String authorizeScope(String userId) {
@@ -101,6 +104,7 @@ public class PaymentService {
     var idemKey = PaymentTransaction.idemKey(paymentId, TransactionType.AUTHORIZE);
     var result =
         call(
+            "authorize",
             () ->
                 gateway.authorize(
                     idemKey, request.paymentToken(), request.amountMinor(), request.currency()));
@@ -157,6 +161,7 @@ public class PaymentService {
     }
     var result =
         call(
+            "capture",
             () ->
                 gateway.capture(
                     PaymentTransaction.idemKey(paymentId, TransactionType.CAPTURE),
@@ -211,6 +216,7 @@ public class PaymentService {
     }
     var result =
         call(
+            "void",
             () ->
                 gateway.voidAuthorization(
                     PaymentTransaction.idemKey(paymentId, TransactionType.VOID),
@@ -260,6 +266,7 @@ public class PaymentService {
     }
     var result =
         call(
+            "refund",
             () ->
                 gateway.refund(
                     PaymentTransaction.idemKey(paymentId, TransactionType.REFUND),
@@ -391,13 +398,24 @@ public class PaymentService {
     return result;
   }
 
-  private Result call(Supplier<Result> request) {
+  /** Asks the gateway, and counts what came of it: the payment conversion is read from these. */
+  private Result call(String operation, Supplier<Result> request) {
+    Result result;
     try {
-      return request.get();
+      result = request.get();
     } catch (RuntimeException e) {
       log.warn("Gateway call failed: {}", e.getClass().getSimpleName());
-      return Result.unknown(e.getClass().getSimpleName());
+      result = Result.unknown(e.getClass().getSimpleName());
     }
+    meters
+        .counter(
+            "payment.operations",
+            "operation",
+            operation,
+            "outcome",
+            result.outcome().name().toLowerCase(Locale.ROOT))
+        .increment();
+    return result;
   }
 
   private Payment find(UUID paymentId) {

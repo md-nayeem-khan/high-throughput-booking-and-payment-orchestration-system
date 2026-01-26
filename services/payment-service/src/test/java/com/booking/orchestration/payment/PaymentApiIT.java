@@ -46,6 +46,8 @@ class PaymentApiIT {
   @Autowired JdbcTemplate jdbc;
   @Autowired ObjectMapper json;
 
+  @Autowired io.micrometer.core.instrument.MeterRegistry meters;
+
   @SpyBean PaymentGateway gateway;
 
   private ResultActions authorize(String key, UUID bookingId, String token) throws Exception {
@@ -89,6 +91,34 @@ class PaymentApiIT {
     http.perform(get("/api/v1/payments/{id}", id))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CAPTURED"));
+  }
+
+  private double operations(String operation, String outcome) {
+    var counter =
+        meters
+            .find("payment.operations")
+            .tag("operation", operation)
+            .tag("outcome", outcome)
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  @Test
+  void countsEachGatewayOperationByItsOutcome() throws Exception {
+    var approved = operations("authorize", "approved");
+    var declined = operations("authorize", "declined");
+    var captured = operations("capture", "approved");
+
+    var id = authorized(UUID.randomUUID());
+    step(id, "capture", "cap-m-" + id).andExpect(status().isOk());
+    authorize(UUID.randomUUID().toString(), UUID.randomUUID(), "tok_decline");
+
+    org.assertj.core.api.Assertions.assertThat(operations("authorize", "approved"))
+        .isEqualTo(approved + 1);
+    org.assertj.core.api.Assertions.assertThat(operations("authorize", "declined"))
+        .isEqualTo(declined + 1);
+    org.assertj.core.api.Assertions.assertThat(operations("capture", "approved"))
+        .isEqualTo(captured + 1);
   }
 
   @Test

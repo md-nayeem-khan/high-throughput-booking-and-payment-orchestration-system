@@ -63,10 +63,25 @@ public class BookingService {
   private final ObjectMapper json;
   private final BookingProperties properties;
   private final Clock clock;
+  private final BookingMetrics metrics;
 
   /** Holds inventory and records the booking, both under `bookingId`. */
   @DatabaseRetry
   public StoredResponse create(
+      UUID bookingId, String userId, String key, String itemId, int quantity) {
+    try {
+      var response = place(bookingId, userId, key, itemId, quantity);
+      if (!response.replayed()) {
+        metrics.request(response.status() == ACCEPTED ? "queued" : "created");
+      }
+      return response;
+    } catch (BookingException e) {
+      metrics.request(BookingMetrics.outcomeOf(e.getCode()));
+      throw e;
+    }
+  }
+
+  private StoredResponse place(
       UUID bookingId, String userId, String key, String itemId, int quantity) {
     // A run of this request that already committed must not be judged against its own hold
     if (!bookings.existsById(bookingId)) {
@@ -109,6 +124,7 @@ public class BookingService {
                         hold.expiresAt(),
                         clock.instant()));
             history.save(BookingHistory.of(booking, null));
+            metrics.statusChange(booking.getStatus());
             var body = toJson(BookingView.of(booking));
             idempotency.complete(userId, key, CREATED, body);
             return new StoredResponse(CREATED, body, false);
@@ -135,6 +151,7 @@ public class BookingService {
               bookings.saveAndFlush(
                   Booking.queued(bookingId, userId, itemId, quantity, clock.instant()));
           history.save(BookingHistory.of(booking, null));
+          metrics.statusChange(booking.getStatus());
           var body = toJson(BookingView.of(booking));
           idempotency.complete(userId, key, ACCEPTED, body);
           return new StoredResponse(ACCEPTED, body, false);
@@ -152,6 +169,7 @@ public class BookingService {
     }
     if (booking.getCreatedAt().plus(properties.queue().maxWait()).isBefore(clock.instant())) {
       abandon(booking, StatusReason.QUEUE_TIMEOUT);
+      metrics.queueSettled("timeout");
       return true;
     }
     InventoryClient.Hold hold;
@@ -160,13 +178,16 @@ public class BookingService {
     } catch (BookingException e) {
       if (e.getCode() == ErrorCode.SOLD_OUT || e.getCode() == ErrorCode.NOT_FOUND) {
         abandon(booking, StatusReason.SOLD_OUT);
+        metrics.queueSettled("sold_out");
         return true;
       }
+      metrics.queueSettled("unavailable");
       return false;
     }
     try {
       var amount = Math.multiplyExact(hold.unitPriceMinor(), booking.getQuantity());
       transition(bookingId, (b, now) -> b.price(amount, hold.currency(), hold.expiresAt(), now));
+      metrics.queueSettled("promoted");
       return true;
     } catch (BookingException e) {
       // Cancelled while it was being held
@@ -291,6 +312,7 @@ public class BookingService {
     if (change.test(booking, clock.instant())) {
       bookings.flush();
       history.save(BookingHistory.of(booking, from));
+      metrics.statusChange(booking.getStatus());
     }
   }
 

@@ -24,4 +24,6 @@ public interface SagaInstanceRepository extends JpaRepository<SagaInstance, UUID
   List<SagaInstance> findDue(Collection<SagaStatus> statuses, Instant now, Pageable page);
 
   long countByStatus(SagaStatus status);
+
+  long countByStatusNotIn(Collection<SagaStatus> statuses);
 }

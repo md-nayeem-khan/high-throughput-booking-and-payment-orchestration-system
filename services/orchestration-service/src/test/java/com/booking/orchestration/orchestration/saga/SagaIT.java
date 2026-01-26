@@ -64,6 +64,8 @@ class SagaIT {
 
   @Autowired SagaCoordinator coordinator;
   @Autowired SagaRecovery recovery;
+  @Autowired SagaMetrics sagaMetrics;
+  @Autowired io.micrometer.core.instrument.MeterRegistry meters;
   @Autowired JdbcTemplate jdbc;
   @Autowired CompensationGuard guard;
   @Autowired org.springframework.test.web.servlet.MockMvc http;
@@ -232,6 +234,40 @@ class SagaIT {
     verify(inventory, times(1)).confirm("item-1", bookingId);
     verify(bookings, times(1)).confirm(bookingId);
     verify(payments, times(2)).capture(anyString(), eq(paymentId));
+  }
+
+  private double finished(String outcome) {
+    var counter = meters.find("saga.finished").tag("outcome", outcome).counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  @Test
+  void countsFinishedSagasAndHowLongTheyTook() {
+    var before = finished("completed");
+
+    coordinator.drive(start(UUID.randomUUID()));
+
+    assertThat(finished("completed")).isEqualTo(before + 1);
+    assertThat(meters.get("saga.duration").tag("outcome", "completed").timer().count())
+        .isGreaterThanOrEqualTo(1);
+  }
+
+  @Test
+  void countsTheSagasThatWaitForAPerson() {
+    var before = finished("manual_review");
+    when(payments.capture(anyString(), eq(paymentId)))
+        .thenThrow(new ParticipantUnavailableException("gateway down", null));
+    var sagaId = start(UUID.randomUUID());
+    for (var i = 0; i < 5; i++) {
+      makeDue(sagaId);
+      coordinator.drive(sagaId);
+    }
+
+    sagaMetrics.refresh();
+
+    assertThat(finished("manual_review")).isEqualTo(before + 1);
+    assertThat(meters.get("saga.manual.review").gauge().value()).isGreaterThanOrEqualTo(1);
+    assertThat(meters.get("saga.in.progress").gauge().value()).isGreaterThanOrEqualTo(0);
   }
 
   @Test

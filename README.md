@@ -189,6 +189,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [Sequence Diagrams](architecture/sequence-diagrams.md) | Six Mermaid flows incl. expiry interlock and crash recovery |
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
+| [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts |
 | [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
 | [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
 | [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |

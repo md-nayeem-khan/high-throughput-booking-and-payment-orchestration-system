@@ -22,6 +22,7 @@
       <Class name="com.booking.orchestration.payment.service.PaymentService"/>
       <Class name="com.booking.orchestration.orchestration.saga.SagaCoordinator"/>
       <Class name="com.booking.orchestration.orchestration.saga.SagaRunner"/>
+      <Class name="com.booking.orchestration.orchestration.saga.SagaMetrics"/>
       <Class name="com.booking.orchestration.orchestration.saga.SagaRecovery"/>
       <Class name="com.booking.orchestration.orchestration.outbox.OutboxRelay"/>
       <Class name="com.booking.orchestration.notification.channel.LoggingSender"/>

@@ -1,0 +1,80 @@
+# Alerts on the SLOs and on the signs that a dependency is failing (docs/capacity-and-slo.md).
+groups:
+  - name: booking-slo
+    rules:
+      - alert: BookingCreateSlow
+        # SLO: P99 of POST /api/v1/bookings under 300 ms
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{application="booking-service",uri="/api/v1/bookings",method="POST"}[5m]))) > 0.3
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "P99 of booking creation is {{ $value | humanizeDuration }} (SLO 300 ms)"
+
+      - alert: BookingErrorRateHigh
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="booking-service",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_requests_seconds_count{application="booking-service"}[5m])), 0.001) > 0.02
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "More than 2% of booking requests fail with a 5xx"
+
+      - alert: BookingsQueuedForLong
+        # Bookings are only queued while Inventory is unreachable
+        expr: sum(booking_queue_depth) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Bookings have been waiting for Inventory for 10 minutes"
+
+  - name: dependencies
+    rules:
+      - alert: CircuitBreakerOpen
+        expr: max by (application, name) (resilience4j_circuitbreaker_state{state="open"}) == 1
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.application }}: the circuit to {{ $labels.name }} is open"
+
+      - alert: PaymentGatewayDeclinesSpike
+        expr: |
+          sum(rate(payment_operations_total{operation="authorize",outcome="declined"}[10m]))
+            / clamp_min(sum(rate(payment_operations_total{operation="authorize"}[10m])), 0.001) > 0.5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Over half of the payment authorizations are declined"
+
+      - alert: PaymentOutcomeUnknown
+        expr: sum(increase(payment_operations_total{outcome="unknown"}[15m])) > 5
+        for: 0m
+        labels: {severity: warning}
+        annotations:
+          summary: "The payment gateway is not answering: outcomes are unknown"
+
+      - alert: ServiceDown
+        expr: up{job=~".*-service|api-gateway"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} cannot be scraped"
+
+  - name: sagas
+    rules:
+      - alert: SagaNeedsAPerson
+        expr: sum(saga_manual_review) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "A saga waits for manual review"
+
+      - alert: SagaCompletionLow
+        expr: |
+          sum(increase(saga_finished_total{outcome="completed"}[30m]))
+            / clamp_min(sum(increase(saga_finished_total[30m])), 1) < 0.8
+          and sum(increase(saga_finished_total[30m])) > 10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Fewer than 80% of the sagas of the last 30 minutes completed"

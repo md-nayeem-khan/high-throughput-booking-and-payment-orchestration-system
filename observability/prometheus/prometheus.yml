@@ -5,6 +5,9 @@ global:
     cluster: 'booking-orchestration'
     environment: 'local'
 
+rule_files:
+  - /etc/prometheus/alerts.yml
+
 scrape_configs:
   # Prometheus itself
   - job_name: 'prometheus'
@@ -70,3 +73,16 @@ scrape_configs:
       - source_labels: [__address__]
         target_label: instance
         replacement: 'notification-service'
+
+  # Infrastructure, through the exporters of docker-compose.yml
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis-exporter:9121']
+
+  - job_name: 'kafka'
+    static_configs:
+      - targets: ['kafka-exporter:9308']

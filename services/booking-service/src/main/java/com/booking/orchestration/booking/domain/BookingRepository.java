@@ -35,6 +35,8 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
           + " (b.status = PENDING_PAYMENT AND (b.expiresAt > :now OR b.paymentInFlight = true)))")
   List<String> findHeldItemIds(@Param("userId") String userId, @Param("now") Instant now);
 
+  long countByStatus(BookingStatus status);
+
   /** Bookings waiting for inventory, oldest first. */
   @Query("SELECT b.id FROM Booking b WHERE b.status = QUEUED ORDER BY b.createdAt")
   List<UUID> findQueuedIds(Limit limit);

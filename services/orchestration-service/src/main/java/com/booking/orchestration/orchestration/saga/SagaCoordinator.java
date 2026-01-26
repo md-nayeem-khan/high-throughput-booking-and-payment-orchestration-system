@@ -52,6 +52,7 @@ public class SagaCoordinator {
   private final SagaProperties properties;
   private final TransactionTemplate tx;
   private final Clock clock;
+  private final SagaMetrics metrics;
 
   /** A saga that was claimed to run one step: its data and the record of the attempt. */
   private record Claim(SagaInstance saga, SagaStatus status, UUID stepId) {}
@@ -154,6 +155,7 @@ public class SagaCoordinator {
       if (!moved) {
         return;
       }
+      sagas.findById(sagaId).ifPresent(metrics::reached);
     }
   }
 
