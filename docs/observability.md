@@ -52,3 +52,35 @@ Every series carries `application="<service>"`, and the scraper adds `job` and `
 docker compose up -d prometheus grafana postgres-exporter redis-exporter kafka-exporter
 curl localhost:8001/actuator/prometheus | grep booking_requests_total
 ```
+
+## Tracing
+
+Every request, outbound HTTP call and Kafka message is a span (Micrometer Tracing on the OpenTelemetry bridge), exported over OTLP/HTTP to Jaeger. The context travels in the W3C `traceparent` header, and on Kafka records as a header too, so one trace follows a booking from the gateway through Booking, Inventory, Payment and the saga to the Notification consumer.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `management.tracing.sampling.probability` (`TRACING_SAMPLE_RATE`) | `1.0` | share of requests traced; lower it in production |
+| `management.otlp.tracing.endpoint` (`OTLP_TRACING_ENDPOINT`) | `http://localhost:14318/v1/traces` | the collector (Jaeger's OTLP port, see the README) |
+| `management.tracing.enabled` | `true` | the tests turn it off |
+| `spring.kafka.{template,listener}.observation-enabled` | `true` | spans and context propagation on Kafka |
+
+Calls that `PlatformResilience.onBulkhead` moves to a pool thread carry the caller's trace and logging context, so the inventory and payment calls stay inside the request's trace. Open Jaeger (README for the port), pick a service and look up a trace id from a log line or an error response.
+
+## Logging
+
+Logback writes `[service,traceId,spanId,correlationId]` on every line. The **correlation id** is the caller's `X-Correlation-Id`, or else the gateway's `X-Request-Id`, or else a new one; it is returned in `X-Correlation-Id`, passed on to the services a service calls, and put in the MDC. The trace id says which call tree a line belongs to; the correlation id is what a client can quote.
+
+| Profile | Output |
+|---|---|
+| (none) | the Spring Boot console format, for local work |
+| `json` | one JSON object per line on stdout (`@timestamp`, `level`, `logger_name`, `message`, `service`, `traceId`, `spanId`, `correlationId`, `stack_trace`) |
+| `elk` | the same JSON also sent to Logstash (`platform.logging.logstash.host/port`, default `localhost:15000`) |
+
+## ELK
+
+```
+docker compose --profile elk up -d     # elasticsearch, logstash, kibana, and elk-setup (once)
+SPRING_PROFILES_ACTIVE=json,elk ./mvnw -pl services/booking-service spring-boot:run
+```
+
+Logstash (`infrastructure/elk/logstash/pipeline/logstash.conf`) writes the lines to the daily index `booking-logs-YYYY.MM.dd`. `infrastructure/elk/setup.sh`, run by `elk-setup`, installs the index template and the ILM policy `booking-logs-retention`, which **deletes indices after 30 days**, and imports the Kibana data view with nine saved searches (errors, warnings and errors, one request by correlation id, one trace by id, and one per service). Kibana is on the port in the README.

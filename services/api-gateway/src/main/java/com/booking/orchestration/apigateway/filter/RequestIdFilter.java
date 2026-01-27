@@ -20,6 +20,9 @@ public class RequestIdFilter implements WebFilter {
 
   private static final String HEADER = "X-Request-Id";
 
+  /** The same id under the name the services log it by (MDC "correlationId"). */
+  private static final String CORRELATION_HEADER = "X-Correlation-Id";
+
   /** Ids end up in logs, so anything else a client sends is replaced. */
   private static final Pattern USABLE = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
@@ -31,8 +34,23 @@ public class RequestIdFilter implements WebFilter {
     exchange.getAttributes().put(ATTRIBUTE, id);
     var response = exchange.getResponse();
     // Set last, so an id echoed by the service does not appear twice
-    response.beforeCommit(() -> Mono.fromRunnable(() -> response.getHeaders().set(HEADER, id)));
+    response.beforeCommit(
+        () ->
+            Mono.fromRunnable(
+                () -> {
+                  response.getHeaders().set(HEADER, id);
+                  response.getHeaders().set(CORRELATION_HEADER, id);
+                }));
     return chain.filter(
-        exchange.mutate().request(request -> request.headers(h -> h.set(HEADER, id))).build());
+        exchange
+            .mutate()
+            .request(
+                request ->
+                    request.headers(
+                        h -> {
+                          h.set(HEADER, id);
+                          h.set(CORRELATION_HEADER, id);
+                        }))
+            .build());
   }
 }

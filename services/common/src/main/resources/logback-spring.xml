@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logging of every service.
+  - Default: the Spring Boot console format, with [service,traceId,spanId,correlationId].
+  - Profile "json": one JSON object per line on the console, for log collectors. MDC entries
+    (traceId, spanId, correlationId) become fields of their own.
+  - Profile "elk": additionally ships the same JSON to Logstash over TCP, where the 30-day retention
+    and the saved searches of Kibana take over (infrastructure/elk).
+-->
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+  <springProperty scope="context" name="service" source="spring.application.name" defaultValue="unknown"/>
+  <springProperty scope="context" name="logstashHost" source="platform.logging.logstash.host" defaultValue="localhost"/>
+  <springProperty scope="context" name="logstashPort" source="platform.logging.logstash.port" defaultValue="15000"/>
+
+  <springProfile name="!json">
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <root level="INFO">
+      <appender-ref ref="CONSOLE"/>
+    </root>
+  </springProfile>
+
+  <springProfile name="json">
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+      <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+        <customFields>{"service":"${service}"}</customFields>
+        <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+          <maxDepthPerThrowable>30</maxDepthPerThrowable>
+          <rootCauseFirst>true</rootCauseFirst>
+        </throwableConverter>
+      </encoder>
+    </appender>
+    <root level="INFO">
+      <appender-ref ref="JSON"/>
+    </root>
+  </springProfile>
+
+  <springProfile name="elk">
+    <appender name="LOGSTASH" class="net.logstash.logback.appender.LogstashTcpSocketAppender">
+      <destination>${logstashHost}:${logstashPort}</destination>
+      <reconnectionDelay>5 seconds</reconnectionDelay>
+      <keepAliveDuration>5 minutes</keepAliveDuration>
+      <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+        <customFields>{"service":"${service}"}</customFields>
+        <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+          <maxDepthPerThrowable>30</maxDepthPerThrowable>
+          <rootCauseFirst>true</rootCauseFirst>
+        </throwableConverter>
+      </encoder>
+    </appender>
+    <root level="INFO">
+      <appender-ref ref="LOGSTASH"/>
+    </root>
+  </springProfile>
+</configuration>

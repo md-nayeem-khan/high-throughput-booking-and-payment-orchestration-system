@@ -11,9 +11,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.retry.MaxRetriesExceededException;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 
 class PlatformResilienceTest {
 
@@ -159,6 +162,39 @@ class PlatformResilienceTest {
             pool, () -> Thread.currentThread().getName(), Duration.ofSeconds(5), TestFailure::new);
 
     assertThat(result).contains("bulkhead");
+  }
+
+  @Test
+  void theCallKeepsTheLoggingContextOfItsCaller() {
+    var pool = resilience.bulkhead("database");
+    MDC.put("correlationId", "order-7");
+    try {
+      var seen =
+          PlatformResilience.onBulkhead(
+              pool, () -> MDC.get("correlationId"), Duration.ofSeconds(5), TestFailure::new);
+
+      assertThat(seen).isEqualTo("order-7");
+    } finally {
+      MDC.clear();
+    }
+  }
+
+  @Test
+  void theCallStaysInTheTraceOfItsCaller() {
+    var pool = resilience.bulkhead("database");
+    var registry = ObservationRegistry.create();
+    registry.observationConfig().observationHandler(context -> true);
+    var observation = Observation.start("caller", registry);
+
+    try (var scope = observation.openScope()) {
+      var seen =
+          PlatformResilience.onBulkhead(
+              pool, registry::getCurrentObservation, Duration.ofSeconds(5), TestFailure::new);
+
+      assertThat(seen).isSameAs(observation);
+    } finally {
+      observation.stop();
+    }
   }
 
   @Test

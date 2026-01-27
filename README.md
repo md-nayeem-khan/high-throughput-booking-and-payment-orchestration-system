@@ -107,7 +107,7 @@ curl -X PUT http://localhost:8002/api/v1/admin/inventory/concert-1/capacity \
 | `notification-service` | 8005 | `notification_db` |
 | `common` | library | — |
 
-**Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
+**Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318, and with `--profile elk` Elasticsearch 19200, Logstash 15000 and [Kibana](http://localhost:15601) 15601. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
 
 **Kafka and Redis clusters** (opt-in). [docker-compose.cluster.yml](docker-compose.cluster.yml) is for behaviour a single node cannot show, such as broker loss and failover. It needs about 2 GB of memory for Docker on top of anything else running, and can run beside the single-node stack.
 
@@ -189,7 +189,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [Sequence Diagrams](architecture/sequence-diagrams.md) | Six Mermaid flows incl. expiry interlock and crash recovery |
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
-| [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts |
+| [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts, tracing, structured logs and the ELK stack |
 | [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
 | [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
 | [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |

@@ -2,6 +2,12 @@
 # serve: /actuator/health/liveness and /actuator/health/readiness (docs/api-contract.md).
 #
 #   kubectl create configmap booking-platform --from-env-file=... (POSTGRES_*, KAFKA_*, REDIS_*, JWT_*)
+#
+# The same configmap carries the observability settings (docs/observability.md):
+#   SPRING_PROFILES_ACTIVE=json,elk               JSON logs on stdout, and shipped to Logstash
+#   PLATFORM_LOGGING_LOGSTASH_HOST=logstash       PLATFORM_LOGGING_LOGSTASH_PORT=5000
+#   OTLP_TRACING_ENDPOINT=http://jaeger:4318/v1/traces
+#   TRACING_SAMPLE_RATE=0.1                       share of the requests that are traced
 #   kubectl apply -f infrastructure/k8s/services.yaml
 ---
 # api-gateway

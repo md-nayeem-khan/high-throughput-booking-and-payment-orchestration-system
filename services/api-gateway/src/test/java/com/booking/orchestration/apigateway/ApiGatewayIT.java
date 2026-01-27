@@ -128,12 +128,15 @@ class ApiGatewayIT {
         .expectStatus()
         .isOk()
         .expectHeader()
-        .valueEquals("X-Request-Id", "req-1");
+        .valueEquals("X-Request-Id", "req-1")
+        .expectHeader()
+        .valueEquals("X-Correlation-Id", "req-1");
 
     BOOKING.verify(
         getRequestedFor(urlEqualTo(path))
             .withHeader("Authorization", equalTo("Bearer " + token))
-            .withHeader("X-Request-Id", equalTo("req-1")));
+            .withHeader("X-Request-Id", equalTo("req-1"))
+            .withHeader("X-Correlation-Id", equalTo("req-1")));
   }
 
   @Test

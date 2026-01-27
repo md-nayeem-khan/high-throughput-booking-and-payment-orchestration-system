@@ -1,14 +1,22 @@
 package com.booking.orchestration.common.testapp;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.RestClient;
 
 import com.booking.orchestration.common.idempotency.Idempotent;
 
@@ -24,6 +32,35 @@ public class DemoController {
 
   /** How many slow requests have begun, so that a test can wait until one is in flight. */
   public static final AtomicInteger SLOW_STARTED = new AtomicInteger();
+
+  @Autowired RestClient.Builder clients;
+
+  @Autowired Environment environment;
+
+  /** What a request knows of its trace and its correlation id. */
+  @GetMapping("/demo/where")
+  public Map<String, String> where(
+      @RequestHeader(name = "traceparent", required = false) String traceparent) {
+    var seen = new HashMap<String, String>();
+    seen.put("traceId", MDC.get("traceId"));
+    seen.put("correlationId", MDC.get("correlationId"));
+    seen.put("traceparent", traceparent);
+    return seen;
+  }
+
+  /** Calls {@code /demo/where} over HTTP, as one service calls another. */
+  @GetMapping("/demo/call")
+  public Map<String, Map<String, String>> call() {
+    var mine = where(null);
+    Map<String, String> theirs =
+        clients
+            .build()
+            .get()
+            .uri("http://localhost:" + environment.getProperty("local.server.port") + "/demo/where")
+            .retrieve()
+            .body(new ParameterizedTypeReference<>() {});
+    return Map.of("caller", mine, "callee", theirs);
+  }
 
   /** A request that takes a while, to see what a shutdown does to it. */
   @GetMapping("/demo/slow")

@@ -8,6 +8,8 @@ import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import org.slf4j.MDC;
+
 import io.github.resilience4j.bulkhead.ThreadPoolBulkhead;
 import io.github.resilience4j.bulkhead.ThreadPoolBulkheadConfig;
 import io.github.resilience4j.bulkhead.ThreadPoolBulkheadRegistry;
@@ -18,6 +20,7 @@ import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.github.resilience4j.retry.RetryRegistry;
+import io.micrometer.context.ContextSnapshotFactory;
 
 /**
  * The circuit breakers, retries and thread-pool bulkheads of a service. They are created in the
@@ -119,6 +122,32 @@ public class PlatformResilience {
   }
 
   /**
+   * The call, set to run with the logging context and the current trace of the thread that asks, so
+   * that a call moved to another thread stays in the same trace and keeps its correlation id.
+   */
+  private static <T> Supplier<T> carryingContext(Supplier<T> call) {
+    var logging = MDC.getCopyOfContextMap();
+    var snapshot = ContextSnapshotFactory.builder().build().captureAll();
+    return () -> {
+      var before = MDC.getCopyOfContextMap();
+      if (logging == null) {
+        MDC.clear();
+      } else {
+        MDC.setContextMap(logging);
+      }
+      try (var scope = snapshot.setThreadLocals()) {
+        return call.get();
+      } finally {
+        if (before == null) {
+          MDC.clear();
+        } else {
+          MDC.setContextMap(before);
+        }
+      }
+    };
+  }
+
+  /**
    * Runs one call on the bulkhead's threads and waits for it for at most {@code timeout}.
    *
    * @param failure makes the exception for a call that timed out or could not run
@@ -128,7 +157,7 @@ public class PlatformResilience {
       Supplier<T> call,
       Duration timeout,
       BiFunction<String, Throwable, ? extends RuntimeException> failure) {
-    var future = bulkhead.executeSupplier(call).toCompletableFuture();
+    var future = bulkhead.executeSupplier(carryingContext(call)).toCompletableFuture();
     try {
       return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
