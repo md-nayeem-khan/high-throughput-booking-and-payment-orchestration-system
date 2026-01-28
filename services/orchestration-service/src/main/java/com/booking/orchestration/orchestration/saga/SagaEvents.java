@@ -1,17 +1,19 @@
 package com.booking.orchestration.orchestration.saga;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.springframework.stereotype.Component;
 
+import com.booking.orchestration.common.events.EventOutbox;
+import com.booking.orchestration.common.events.EventTopics;
+import com.booking.orchestration.events.NotificationRequested;
 import com.booking.orchestration.orchestration.domain.SagaInstance;
 import com.booking.orchestration.orchestration.domain.SagaStep;
 import com.booking.orchestration.orchestration.domain.SagaStepRepository;
 import com.booking.orchestration.orchestration.domain.StepStatus;
-import com.booking.orchestration.orchestration.outbox.Outbox;
 
 import lombok.RequiredArgsConstructor;
 
@@ -24,48 +26,41 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 class SagaEvents {
 
-  static final String BOOKING_TOPIC = "booking-events";
-  static final String PAYMENT_TOPIC = "payment-events";
-
-  private final Outbox outbox;
+  private final EventOutbox outbox;
   private final SagaStepRepository steps;
 
   void confirmed(SagaInstance saga, Instant now) {
-    publish(saga, "BookingConfirmed", BOOKING_TOPIC, null, now);
+    publish(saga, "BookingConfirmed", null, now);
   }
 
   void cancelled(SagaInstance saga, Instant now) {
-    publish(saga, "BookingCancelled", BOOKING_TOPIC, saga.getFailureReason(), now);
+    publish(saga, "BookingCancelled", saga.getFailureReason(), now);
   }
 
   void paymentFailed(SagaInstance saga, String reason, Instant now) {
-    publish(saga, "PaymentFailed", PAYMENT_TOPIC, reason, now);
+    publish(saga, "PaymentFailed", reason, now);
   }
 
-  private void publish(SagaInstance saga, String type, String topic, String reason, Instant now) {
+  private void publish(SagaInstance saga, String type, String reason, Instant now) {
     var eventId = UUID.randomUUID();
-    var event = new LinkedHashMap<String, Object>();
-    event.put("eventId", eventId);
-    event.put("eventType", type);
-    event.put("sagaId", saga.getId());
-    event.put("bookingId", saga.getBookingId());
-    event.put("userId", saga.text("userId"));
-    event.put("itemId", saga.text("itemId"));
-    event.put("quantity", saga.getPayload().get("quantity"));
-    event.put("amountMinor", saga.getPayload().get("amountMinor"));
-    event.put("currency", saga.text("currency"));
-    if (saga.text("email") != null) {
-      event.put("email", saga.text("email"));
-    }
-    if (saga.text("phone") != null) {
-      event.put("phone", saga.text("phone"));
-    }
-    if (reason != null) {
-      event.put("reason", reason);
-    }
-    event.put("occurredAt", now.toString());
-
-    outbox.append(eventId, "booking", saga.getBookingId().toString(), type, topic, event);
+    var event =
+        NotificationRequested.newBuilder()
+            .setEventId(eventId.toString())
+            .setOccurredAt(now)
+            .setNotificationType(type)
+            .setSagaId(saga.getId().toString())
+            .setBookingId(saga.getBookingId().toString())
+            .setUserId(saga.text("userId"))
+            .setItemId(saga.text("itemId"))
+            .setQuantity(number(saga, "quantity", Number::intValue))
+            .setAmountMinor(number(saga, "amountMinor", Number::longValue))
+            .setCurrency(saga.text("currency"))
+            .setEmail(saga.text("email"))
+            .setPhone(saga.text("phone"))
+            .setReason(reason)
+            .build();
+    outbox.append(
+        eventId, EventTopics.NOTIFICATION, "booking", saga.getBookingId().toString(), event);
     // A saga that is undone after it finished tells the user again: that is another attempt
     var number =
         steps
@@ -76,5 +71,9 @@ class SagaEvents {
     step.complete(
         StepStatus.COMPLETED, Map.of("event", type, "eventId", eventId.toString()), null, now);
     steps.save(step);
+  }
+
+  private static <T> T number(SagaInstance saga, String field, Function<Number, T> convert) {
+    return saga.getPayload().get(field) instanceof Number n ? convert.apply(n) : null;
   }
 }

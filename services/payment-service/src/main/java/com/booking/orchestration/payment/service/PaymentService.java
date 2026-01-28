@@ -76,6 +76,7 @@ public class PaymentService {
   private final ObjectMapper json;
   private final Clock clock;
   private final MeterRegistry meters;
+  private final PaymentEvents events;
 
   /** The scope of the idempotency keys of a user's authorizations. */
   public static String authorizeScope(String userId) {
@@ -119,6 +120,7 @@ public class PaymentService {
           switch (result.outcome()) {
             case APPROVED -> {
               payment.authorized(result.reference(), now);
+              events.authorized(payment);
               transaction.succeed(sanitize(result.payload()), now);
             }
             case DECLINED -> {
@@ -177,6 +179,7 @@ public class PaymentService {
           switch (result.outcome()) {
             case APPROVED -> {
               current.captured(now);
+              events.captured(current);
               transaction.succeed(sanitize(result.payload()), now);
             }
             case DECLINED -> {
@@ -281,6 +284,7 @@ public class PaymentService {
           if (result.outcome() == Outcome.APPROVED) {
             var now = clock.instant();
             current.refunded(now);
+            events.refunded(current);
             transaction.succeed(sanitize(result.payload()), now);
             payments.save(current);
             transactions.save(transaction);

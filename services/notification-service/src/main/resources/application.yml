@@ -36,6 +36,9 @@ server:
 
 # This service has no use for Redis
 platform:
+  events:
+    consumer:
+      enabled: true
   redis:
     enabled: false
   health:

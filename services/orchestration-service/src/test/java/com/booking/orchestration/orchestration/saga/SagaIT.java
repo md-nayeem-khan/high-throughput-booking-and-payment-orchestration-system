@@ -14,7 +14,6 @@ import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,11 +23,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.support.SendResult;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import com.booking.orchestration.common.events.EventOutboxRelay;
 import com.booking.orchestration.orchestration.client.BookingClient;
 import com.booking.orchestration.orchestration.client.InventoryClient;
 import com.booking.orchestration.orchestration.client.ParticipantRejectedException;
@@ -60,7 +58,8 @@ class SagaIT {
   @MockBean PaymentClient payments;
   @MockBean InventoryClient inventory;
   @MockBean BookingClient bookings;
-  @MockBean KafkaTemplate<String, String> kafka;
+  // Sending is the relay's business and has its own tests; here the outbox is only read
+  @MockBean EventOutboxRelay relay;
 
   @Autowired SagaCoordinator coordinator;
   @Autowired SagaRecovery recovery;
@@ -74,9 +73,7 @@ class SagaIT {
 
   @BeforeEach
   void setUp() {
-    reset(payments, inventory, bookings, kafka);
-    when(kafka.send(anyString(), anyString(), anyString()))
-        .thenReturn(CompletableFuture.<SendResult<String, String>>completedFuture(null));
+    reset(payments, inventory, bookings);
     when(payments.authorize(anyString(), any(), anyString(), anyLong(), anyString(), anyString()))
         .thenReturn(new Payment(paymentId, "AUTHORIZED"));
     when(payments.capture(anyString(), eq(paymentId)))
@@ -105,7 +102,9 @@ class SagaIT {
 
   private int outbox(String eventType) {
     return jdbc.queryForObject(
-        "SELECT count(*) FROM outbox WHERE event_type = ?", Integer.class, eventType);
+        "SELECT count(*) FROM outbox WHERE payload ->> 'notificationType' = ?",
+        Integer.class,
+        eventType);
   }
 
   @Test
@@ -299,25 +298,19 @@ class SagaIT {
   }
 
   @Test
-  void theOutboxRelayPublishesEventsInOrder() {
+  void theNotificationIsAppendedToTheOutboxForTheNotificationTopic() {
     var bookingId = UUID.randomUUID();
     coordinator.drive(start(bookingId));
 
-    await()
-        .atMost(Duration.ofSeconds(10))
-        .untilAsserted(
-            () ->
-                verify(kafka)
-                    .send(
-                        eq("booking-events"),
-                        eq(bookingId.toString()),
-                        org.mockito.ArgumentMatchers.contains("BookingConfirmed")));
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM outbox WHERE aggregate_id = ? AND published_at IS NULL",
-                Integer.class,
-                bookingId.toString()))
-        .isZero();
+    var rows =
+        jdbc.queryForList(
+            "SELECT topic, event_type, payload ->> 'email' AS email FROM outbox WHERE aggregate_id = ?",
+            bookingId.toString());
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0))
+        .containsEntry("topic", "notification-requests")
+        .containsEntry("event_type", "com.booking.orchestration.events.NotificationRequested");
+    assertThat(rows.get(0).get("email").toString()).contains("u1@example.com");
   }
 
   @Test

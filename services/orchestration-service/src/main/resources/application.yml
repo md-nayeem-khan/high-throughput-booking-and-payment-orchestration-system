@@ -32,6 +32,9 @@ server:
 
 # This service has no use for Redis
 platform:
+  events:
+    outbox:
+      enabled: true
   redis:
     enabled: false
   health:
@@ -60,7 +63,6 @@ saga:
   backoff-multiplier: 5
   max-backoff: 5m
   recovery-interval-ms: 15000   # how often the sweep looks for sagas nobody is working on
-  outbox-interval-ms: 500
   recovery-batch: 50
   services:
     booking: ${BOOKING_SERVICE_URI:http://localhost:8001}

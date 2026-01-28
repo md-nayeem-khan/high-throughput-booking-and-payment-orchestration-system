@@ -33,6 +33,7 @@ import io.micrometer.tracing.Tracer;
     properties = {
       "notification.email.provider=log",
       "notification.sms.provider=log",
+      "platform.events.schema-registry-url=mock://kafka-tracing",
       // Nothing listens here: the spans are simply dropped
       "management.otlp.tracing.endpoint=http://localhost:1/v1/traces"
     })

@@ -29,12 +29,14 @@
     <!-- Spring Boot and Cloud -->
     <spring-boot.version>3.2.12</spring-boot.version>
     <spring-cloud.version>2023.0.6</spring-cloud.version>
+    <spring-cloud-contract.version>4.1.6</spring-cloud-contract.version>
 
     <!-- Database -->
     <flyway.version>10.7.1</flyway.version>
 
     <!-- Messaging -->
     <avro.version>1.11.4</avro.version>
+    <confluent.version>7.6.1</confluent.version>
 
     <!-- Resilience -->
     <resilience4j.version>2.2.0</resilience4j.version>
@@ -123,6 +125,12 @@
         <version>${avro.version}</version>
       </dependency>
 
+      <dependency>
+        <groupId>io.confluent</groupId>
+        <artifactId>kafka-avro-serializer</artifactId>
+        <version>${confluent.version}</version>
+      </dependency>
+
       <!-- Observability -->
       <dependency>
         <groupId>net.logstash.logback</groupId>
@@ -178,6 +186,20 @@
       <scope>provided</scope>
     </dependency>
   </dependencies>
+
+  <repositories>
+    <!-- Confluent's Avro serializers are not on Maven Central -->
+    <repository>
+      <releases>
+        <enabled>true</enabled>
+      </releases>
+      <snapshots>
+        <enabled>false</enabled>
+      </snapshots>
+      <id>confluent</id>
+      <url>https://packages.confluent.io/maven/</url>
+    </repository>
+  </repositories>
 
   <build>
     <pluginManagement>
@@ -351,6 +373,8 @@
             <excludes>
               <exclude>**/*Application.class</exclude>
               <exclude>**/*MapperImpl.class</exclude>
+              <!-- Generated from the Avro schemas -->
+              <exclude>com/booking/orchestration/events/**</exclude>
             </excludes>
           </configuration>
           <executions>

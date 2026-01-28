@@ -48,6 +48,11 @@ management:
       exposure:
         include: health,prometheus,metrics,info
 
+platform:
+  events:
+    outbox:
+      enabled: true
+
 ---
 # Whom to trust: the identity provider, with the same variables as the gateway
 spring:

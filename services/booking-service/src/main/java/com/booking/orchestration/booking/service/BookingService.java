@@ -64,6 +64,7 @@ public class BookingService {
   private final BookingProperties properties;
   private final Clock clock;
   private final BookingMetrics metrics;
+  private final BookingEvents events;
 
   /** Holds inventory and records the booking, both under `bookingId`. */
   @DatabaseRetry
@@ -124,6 +125,7 @@ public class BookingService {
                         hold.expiresAt(),
                         clock.instant()));
             history.save(BookingHistory.of(booking, null));
+            events.created(booking);
             metrics.statusChange(booking.getStatus());
             var body = toJson(BookingView.of(booking));
             idempotency.complete(userId, key, CREATED, body);
@@ -151,6 +153,7 @@ public class BookingService {
               bookings.saveAndFlush(
                   Booking.queued(bookingId, userId, itemId, quantity, clock.instant()));
           history.save(BookingHistory.of(booking, null));
+          events.created(booking);
           metrics.statusChange(booking.getStatus());
           var body = toJson(BookingView.of(booking));
           idempotency.complete(userId, key, ACCEPTED, body);
@@ -312,6 +315,7 @@ public class BookingService {
     if (change.test(booking, clock.instant())) {
       bookings.flush();
       history.save(BookingHistory.of(booking, from));
+      events.changed(booking);
       metrics.statusChange(booking.getStatus());
     }
   }

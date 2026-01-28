@@ -11,13 +11,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.booking.orchestration.events.NotificationRequested;
 import com.booking.orchestration.notification.domain.Channel;
 import com.booking.orchestration.notification.domain.Notification;
 import com.booking.orchestration.notification.domain.NotificationRepository;
 import com.booking.orchestration.notification.domain.NotificationType;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,7 +33,6 @@ public class NotificationService {
 
   private final NotificationRepository notifications;
   private final JdbcTemplate jdbc;
-  private final ObjectMapper json;
   private final Clock clock;
 
   /**
@@ -43,15 +40,16 @@ public class NotificationService {
    * @throws IllegalArgumentException when the event is unreadable or of a type nobody handles
    */
   @Transactional
-  public List<UUID> accept(String payload) {
-    var event = parse(payload);
-    var eventId = UUID.fromString(required(event, "eventId"));
+  public List<UUID> accept(NotificationRequested event) {
+    var eventId = uuid(event.getEventId(), "eventId");
     var type =
-        NotificationType.forEvent(required(event, "eventType"))
+        NotificationType.forEvent(event.getNotificationType())
             .orElseThrow(
                 () ->
                     new IllegalArgumentException(
-                        "Unknown event type " + event.path("eventType").asText()));
+                        "Unknown notification type " + event.getNotificationType()));
+    var userId = required(event.getUserId(), "userId");
+    var bookingId = uuid(event.getBookingId(), "bookingId");
     var seen =
         jdbc.update(
             "INSERT INTO processed_events (event_id, consumer) VALUES (?, ?) ON CONFLICT DO NOTHING",
@@ -63,8 +61,6 @@ public class NotificationService {
     }
     var variables = variables(event);
     var created = new ArrayList<UUID>();
-    var userId = required(event, "userId");
-    var bookingId = UUID.fromString(required(event, "bookingId"));
     for (var target : targets(event)) {
       var notification =
           Notification.pending(
@@ -86,45 +82,49 @@ public class NotificationService {
 
   private record Target(Channel channel, String recipient) {}
 
-  private static List<Target> targets(JsonNode event) {
+  private static List<Target> targets(NotificationRequested event) {
     var targets = new ArrayList<Target>();
-    var email = event.path("email").asText("");
-    if (!email.isBlank()) {
-      targets.add(new Target(Channel.EMAIL, email));
+    if (event.getEmail() != null && !event.getEmail().isBlank()) {
+      targets.add(new Target(Channel.EMAIL, event.getEmail()));
     }
-    var phone = event.path("phone").asText("");
-    if (!phone.isBlank()) {
-      targets.add(new Target(Channel.SMS, phone));
+    if (event.getPhone() != null && !event.getPhone().isBlank()) {
+      targets.add(new Target(Channel.SMS, event.getPhone()));
     }
     return targets;
   }
 
   /** What the templates are filled with; the contact details are not kept in it. */
-  private static Map<String, Object> variables(JsonNode event) {
+  private static Map<String, Object> variables(NotificationRequested event) {
     var variables = new LinkedHashMap<String, Object>();
-    for (var field : List.of("userId", "bookingId", "itemId", "quantity", "currency", "reason")) {
-      if (event.hasNonNull(field)) {
-        variables.put(field, event.get(field).asText());
-      }
-    }
-    if (event.hasNonNull("amountMinor")) {
-      var minor = event.get("amountMinor").asLong();
+    put(variables, "userId", event.getUserId());
+    put(variables, "bookingId", event.getBookingId());
+    put(variables, "itemId", event.getItemId());
+    put(variables, "quantity", event.getQuantity());
+    put(variables, "currency", event.getCurrency());
+    put(variables, "reason", event.getReason());
+    if (event.getAmountMinor() != null) {
+      var minor = event.getAmountMinor();
       variables.put("amount", String.format("%d.%02d", minor / 100, Math.abs(minor % 100)));
     }
     return variables;
   }
 
-  private JsonNode parse(String payload) {
-    try {
-      return json.readTree(payload);
-    } catch (JsonProcessingException e) {
-      throw new IllegalArgumentException("The event is not JSON", e);
+  private static void put(Map<String, Object> variables, String name, Object value) {
+    if (value != null) {
+      variables.put(name, value.toString());
     }
   }
 
-  private static String required(JsonNode event, String field) {
-    var value = event.path(field).asText("");
-    if (value.isBlank()) {
+  private static UUID uuid(String value, String field) {
+    try {
+      return UUID.fromString(required(value, field));
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException("The event has a bad " + field, e);
+    }
+  }
+
+  private static String required(String value, String field) {
+    if (value == null || value.isBlank()) {
       throw new IllegalArgumentException("The event has no " + field);
     }
     return value;

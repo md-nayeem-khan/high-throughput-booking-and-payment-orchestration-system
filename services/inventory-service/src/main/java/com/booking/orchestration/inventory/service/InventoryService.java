@@ -45,6 +45,7 @@ public class InventoryService {
   private final Clock clock;
   private final AvailabilityCache availability;
   private final MeterRegistry meters;
+  private final InventoryEvents events;
 
   public Inventory get(String itemId) {
     return items
@@ -79,7 +80,14 @@ public class InventoryService {
 
   private Hold hold(UUID bookingId, String itemId, int quantity) {
     try {
-      reservations.reserve(bookingId, itemId, quantity, clock.instant().plus(properties.holdTtl()));
+      var expiresAt = clock.instant().plus(properties.holdTtl());
+      // The hold and its event commit together; the transaction ends before the item is read again
+      transactions.executeWithoutResult(
+          tx -> {
+            if (reservations.reserve(bookingId, itemId, quantity, expiresAt) == 1) {
+              events.reserved(bookingId, itemId, quantity, expiresAt);
+            }
+          });
     } catch (DataIntegrityViolationException e) {
       // Expected only when a simultaneous call reserved for this booking
       meters.counter("inventory.contention", "kind", "duplicate_request").increment();
@@ -134,7 +142,17 @@ public class InventoryService {
   /** Frees the units a booking holds, if any. Units already sold are not freed. */
   @DatabaseRetry
   public void release(UUID bookingId, String itemId, ReleaseReason reason) {
-    if (reservations.release(bookingId, itemId, reason.getOutcome().name()) == 1) {
+    var released =
+        transactions.execute(
+            tx -> {
+              var held = reservations.findByBookingId(bookingId).map(r -> r.getQuantity());
+              var done = reservations.release(bookingId, itemId, reason.getOutcome().name());
+              if (done == 1) {
+                events.released(bookingId, itemId, held.orElse(0), reason);
+              }
+              return done == 1;
+            });
+    if (Boolean.TRUE.equals(released)) {
       availability.refresh(itemId);
       return;
     }

@@ -34,7 +34,8 @@ class NotificationSchemaIT {
             String.class);
 
     assertThat(tables)
-        .containsExactlyInAnyOrder("notifications", "notification_log", "processed_events");
+        .containsExactlyInAnyOrder(
+            "notifications", "notification_log", "processed_events", "audit_log", "event_stats");
   }
 
   private static final String INSERT_NOTIFICATION =

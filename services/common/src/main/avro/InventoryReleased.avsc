@@ -1,0 +1,38 @@
+{
+  "type": "record",
+  "name": "InventoryReleased",
+  "namespace": "com.booking.orchestration.events",
+  "doc": "Held units were freed",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string",
+      "doc": "Unique id of the event; consumers deduplicate on it"
+    },
+    {
+      "name": "occurredAt",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "When the change happened"
+    },
+    {
+      "name": "bookingId",
+      "type": "string"
+    },
+    {
+      "name": "itemId",
+      "type": "string"
+    },
+    {
+      "name": "quantity",
+      "type": "int"
+    },
+    {
+      "name": "reason",
+      "type": "string",
+      "doc": "RELEASED or EXPIRED, and why"
+    }
+  ]
+}

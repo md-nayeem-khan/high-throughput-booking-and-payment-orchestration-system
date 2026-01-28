@@ -53,3 +53,8 @@ payment:
     initial-backoff: 200ms
     backoff-multiplier: 2
     max-concurrent-calls: 10
+
+platform:
+  events:
+    outbox:
+      enabled: true

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
@@ -12,7 +13,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
@@ -21,15 +24,19 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.KafkaContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.booking.orchestration.events.NotificationRequested;
 import com.booking.orchestration.notification.channel.ChannelSender;
 import com.booking.orchestration.notification.domain.Channel;
 import com.booking.orchestration.notification.service.NotificationService;
+
+import io.confluent.kafka.serializers.KafkaAvroSerializer;
 
 /** Kafka in, notifications out, on a real Postgres and a real Kafka. */
 @SpringBootTest
@@ -40,7 +47,10 @@ import com.booking.orchestration.notification.service.NotificationService;
       "notification.sms.provider=test",
       "notification.retry.initial-backoff=1ms",
       "notification.retry.multiplier=1",
-      "spring.kafka.consumer.properties.max.poll.interval.ms=60000"
+      "spring.kafka.consumer.properties.max.poll.interval.ms=60000",
+      "platform.events.schema-registry-url=mock://notification-flow",
+      "platform.events.consumer.initial-backoff=10ms",
+      "platform.events.consumer.multiplier=1"
     })
 class NotificationFlowIT {
 
@@ -108,11 +118,31 @@ class NotificationFlowIT {
   @Autowired JdbcTemplate jdbc;
   @Autowired NotificationService service;
 
-  private static String event(UUID eventId, UUID bookingId, String type) {
-    return ("{\"eventId\":\"%s\",\"eventType\":\"%s\",\"bookingId\":\"%s\",\"userId\":\"u1\","
-            + "\"itemId\":\"item-1\",\"quantity\":2,\"amountMinor\":25800,\"currency\":\"USD\","
-            + "\"email\":\"u1@example.com\",\"phone\":\"+15550100\"}")
-        .formatted(eventId, type, bookingId);
+  private static NotificationRequested event(UUID eventId, UUID bookingId, String type) {
+    return NotificationRequested.newBuilder()
+        .setEventId(eventId.toString())
+        .setOccurredAt(Instant.now())
+        .setNotificationType(type)
+        .setSagaId(UUID.randomUUID().toString())
+        .setBookingId(bookingId.toString())
+        .setUserId("u1")
+        .setItemId("item-1")
+        .setQuantity(2)
+        .setAmountMinor(25_800L)
+        .setCurrency("USD")
+        .setEmail("u1@example.com")
+        .setPhone("+15550100")
+        .build();
+  }
+
+  /** A producer of Avro events, as the saga's relay is. */
+  private static KafkaTemplate<String, Object> avro() {
+    var config = new HashMap<String, Object>();
+    config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
+    config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
+    config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer.class);
+    config.put("schema.registry.url", "mock://notification-flow");
+    return new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(config));
   }
 
   private int count(String sql, Object... args) {
@@ -125,12 +155,19 @@ class NotificationFlowIT {
     var eventId = UUID.randomUUID();
     var bookingId = UUID.randomUUID();
 
-    kafka
-        .send("booking-events", bookingId.toString(), event(eventId, bookingId, "BookingConfirmed"))
+    var events = avro();
+    events
+        .send(
+            "notification-requests",
+            bookingId.toString(),
+            event(eventId, bookingId, "BookingConfirmed"))
         .get();
     // The same event again: Kafka delivers at least once
-    kafka
-        .send("booking-events", bookingId.toString(), event(eventId, bookingId, "BookingConfirmed"))
+    events
+        .send(
+            "notification-requests",
+            bookingId.toString(),
+            event(eventId, bookingId, "BookingConfirmed"))
         .get();
 
     await()
@@ -174,21 +211,23 @@ class NotificationFlowIT {
   void anUnreadableMessageGoesToTheDeadLetterTopicOfItsTopic() throws Exception {
     var marker = "not-json-" + UUID.randomUUID();
 
-    kafka.send("payment-events", "k", marker).get();
+    kafka.send("notification-requests", "k", marker).get();
 
-    assertThat(readOne("payment-events.DLT", marker)).isEqualTo(marker);
+    assertThat(readOne("notification-requests.DLT", marker)).isEqualTo(marker);
   }
 
   @Test
   void anEventWithoutContactDetailsIsRecordedAndNobodyIsTold() {
     var eventId = UUID.randomUUID();
     var bookingId = UUID.randomUUID();
-    var payload =
-        ("{\"eventId\":\"%s\",\"eventType\":\"PaymentFailed\",\"bookingId\":\"%s\",\"userId\":\"u2\"}")
-            .formatted(eventId, bookingId);
+    var event =
+        NotificationRequested.newBuilder(event(eventId, bookingId, "PaymentFailed"))
+            .setEmail(null)
+            .setPhone(null)
+            .build();
 
-    assertThat(service.accept(payload)).isEmpty();
-    assertThat(service.accept(payload)).isEmpty();
+    assertThat(service.accept(event)).isEmpty();
+    assertThat(service.accept(event)).isEmpty();
 
     assertThat(count("SELECT count(*) FROM processed_events WHERE event_id = ?", eventId))
         .isEqualTo(1);

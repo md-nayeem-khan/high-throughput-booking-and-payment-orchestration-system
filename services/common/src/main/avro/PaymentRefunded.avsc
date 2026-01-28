@@ -1,0 +1,41 @@
+{
+  "type": "record",
+  "name": "PaymentRefunded",
+  "namespace": "com.booking.orchestration.events",
+  "doc": "The money of a captured payment was given back",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string",
+      "doc": "Unique id of the event; consumers deduplicate on it"
+    },
+    {
+      "name": "occurredAt",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "When the change happened"
+    },
+    {
+      "name": "paymentId",
+      "type": "string"
+    },
+    {
+      "name": "bookingId",
+      "type": "string"
+    },
+    {
+      "name": "userId",
+      "type": "string"
+    },
+    {
+      "name": "amountMinor",
+      "type": "long"
+    },
+    {
+      "name": "currency",
+      "type": "string"
+    }
+  ]
+}

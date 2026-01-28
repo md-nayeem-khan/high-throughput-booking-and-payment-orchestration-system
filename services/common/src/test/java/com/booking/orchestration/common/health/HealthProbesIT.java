@@ -49,6 +49,9 @@ class HealthProbesIT {
 
   @Test
   void theDependenciesGroupNamesWhatItChecks() throws Exception {
-    http.perform(get("/actuator/health/dependencies")).andExpect(status().isOk());
+    // Whether it is UP depends on a Redis being reachable, which this test does not provide; what
+    // counts is that the group lists the dependency by name
+    http.perform(get("/actuator/health/dependencies"))
+        .andExpect(jsonPath("$.components.redis.status").exists());
   }
 }
