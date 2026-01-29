@@ -3,6 +3,7 @@ package com.booking.orchestration.booking.web;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,7 +20,7 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * Internal API, for the payment saga: the gateway does not route it and it takes no token (only
- * other services can reach it; SA1: mTLS in the mesh). Both calls are idempotent.
+ * other services can reach it; SA1: mTLS in the mesh). The writes are idempotent.
  */
 @RestController
 @RequestMapping("/api/v1/internal/bookings/{id}")
@@ -28,6 +29,13 @@ import lombok.RequiredArgsConstructor;
 class InternalBookingController {
 
   private final BookingService bookings;
+
+  /** What the reconciliation of orphaned payments needs: the booking's status and item. */
+  @GetMapping
+  @Operation(summary = "Read a booking by id (reconciliation)")
+  BookingView find(@PathVariable("id") UUID id) {
+    return BookingView.of(bookings.find(id));
+  }
 
   @PostMapping("/confirm")
   @Operation(summary = "Mark the booking as paid for (saga step ConfirmBooking)")

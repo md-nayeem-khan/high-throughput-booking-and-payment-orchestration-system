@@ -115,6 +115,16 @@ public class SagaCoordinator {
         .toList();
   }
 
+  /** The unfinished sagas that have not moved for `olderThan`: a pod that stopped left them. */
+  public List<UUID> stale(java.time.Duration olderThan, int limit) {
+    return sagas
+        .findStale(
+            SagaStatus.recoverable(), clock.instant().minus(olderThan), PageRequest.of(0, limit))
+        .stream()
+        .map(SagaInstance::getId)
+        .toList();
+  }
+
   /** Lets a saga that waits for a person start over by compensating. */
   public void compensate(UUID sagaId) {
     inTx(

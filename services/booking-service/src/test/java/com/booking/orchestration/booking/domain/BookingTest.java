@@ -52,6 +52,19 @@ class BookingTest {
   }
 
   @Test
+  void knowsWhetherItsHoldRanOut() {
+    assertThat(booking.holdHasRunOut(NOW)).isFalse();
+    assertThat(booking.holdHasRunOut(DEADLINE)).isTrue();
+  }
+
+  @Test
+  void anUnpaidBookingMayBeExpiredBeforeItsDeadlineAsStale() {
+    assertThat(booking.expire(StatusReason.STALE_PENDING, NOW)).isTrue();
+
+    assertThat(booking.getStatusReason()).isEqualTo(StatusReason.STALE_PENDING);
+  }
+
+  @Test
   void expiresOnTimeoutOnlyOnceTheDeadlinePassed() {
     assertRefused(() -> booking.expire(StatusReason.TIMEOUT, NOW), ErrorCode.INVALID_STATE);
 

@@ -134,7 +134,9 @@ Two-phase payment, idempotent per `Idempotency-Key` (stored in Postgres, [ADR-00
 
 ### Internal: bookings (Orchestrator -> Booking)
 
-Not routed by the gateway, no token. `POST /api/v1/internal/bookings/{id}/confirm` (`200` with the booking, also when already confirmed; `409 INVALID_STATE` if it is not awaiting payment) and `POST /api/v1/internal/bookings/{id}/expire` (`204`; ends an unpaid booking as `EXPIRED` with reason `PAYMENT_ATTEMPTS_EXHAUSTED` and releases its hold).
+Not routed by the gateway, no token. `GET /api/v1/internal/bookings/{id}` (`200` with `bookingId`, `status`, `itemId`; `404` if unknown; the saga's recovery uses it). `POST /api/v1/internal/bookings/{id}/confirm` (`200` with the booking, also when already confirmed; `409 INVALID_STATE` if it is not awaiting payment) and `POST /api/v1/internal/bookings/{id}/expire` (`204`; ends an unpaid booking as `EXPIRED` with reason `PAYMENT_ATTEMPTS_EXHAUSTED` and releases its hold).
+
+A booking still `PENDING_PAYMENT` five minutes after it was created (`booking.expiry.pending-max-age`) is expired by the scheduled sweep with reason `STALE_PENDING`, even if its hold has not run out; one whose hold ran out is expired with `TIMEOUT`. A database that cannot answer (down, overloaded, locked past its timeout) gives `503 SERVICE_UNAVAILABLE` with `Retry-After`, and nothing is stored.
 
 ### Internal: sagas (Booking -> Orchestrator)
 

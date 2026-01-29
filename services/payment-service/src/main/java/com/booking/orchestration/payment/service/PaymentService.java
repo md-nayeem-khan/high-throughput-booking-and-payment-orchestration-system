@@ -298,6 +298,14 @@ public class PaymentService {
     return view(find(paymentId));
   }
 
+  /** Money taken more than `grace` ago: for the reconciliation, which asks what became of it. */
+  public List<Payment> capturedBefore(java.time.Duration grace, int limit) {
+    return payments.findByStatusAndUpdatedAtBeforeOrderByUpdatedAt(
+        PaymentStatus.CAPTURED,
+        clock.instant().minus(grace),
+        org.springframework.data.domain.Limit.of(limit));
+  }
+
   public List<PaymentView> forBooking(UUID bookingId) {
     return payments.findByBookingIdOrderByCreatedAtDesc(bookingId).stream()
         .map(this::view)

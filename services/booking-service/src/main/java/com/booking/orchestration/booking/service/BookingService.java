@@ -232,6 +232,11 @@ public class BookingService {
     return bookings.findByIdAndUserId(bookingId, userId).orElseThrow(BookingService::noSuchBooking);
   }
 
+  /** A booking by id alone: for the other services, which are not acting for a user. */
+  public Booking find(UUID bookingId) {
+    return bookings.findById(bookingId).orElseThrow(BookingService::noSuchBooking);
+  }
+
   public Page list(String userId, String cursor, int limit) {
     // One extra row tells whether there is a next page
     List<Booking> rows;
@@ -295,6 +300,20 @@ public class BookingService {
   /** Expires an unpaid hold, then releases its inventory: booking first, so a paid one is safe. */
   public void expire(UUID bookingId, StatusReason reason) {
     var booking = transition(bookingId, (b, now) -> b.expire(reason, now));
+    releaseQuietly(bookingId, booking.getItemId(), ReleaseReason.EXPIRY);
+  }
+
+  /**
+   * Expires an unpaid booking for the expiration job: as a timeout if its hold ran out, otherwise
+   * because it stayed unpaid for too long. The inventory is released after the booking ends.
+   */
+  public void expireUnpaid(UUID bookingId) {
+    var booking =
+        transition(
+            bookingId,
+            (b, now) ->
+                b.expire(
+                    b.holdHasRunOut(now) ? StatusReason.TIMEOUT : StatusReason.STALE_PENDING, now));
     releaseQuietly(bookingId, booking.getItemId(), ReleaseReason.EXPIRY);
   }
 

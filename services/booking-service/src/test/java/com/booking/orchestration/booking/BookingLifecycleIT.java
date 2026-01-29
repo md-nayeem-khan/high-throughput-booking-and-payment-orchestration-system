@@ -100,6 +100,25 @@ class BookingLifecycleIT extends IntegrationTestBase {
   }
 
   @Test
+  void expiresAnUnpaidBookingOlderThanFiveMinutesEvenBeforeItsHoldRunsOut() throws Exception {
+    stubReserve(Instant.now().plusSeconds(600));
+    var old = book("item-1");
+    var fresh = book("item-2");
+    jdbc.update("UPDATE bookings SET created_at = now() - interval '6 minutes' WHERE id = ?", old);
+
+    sweep.run();
+    sweep.run(); // the job is idempotent: the second run has nothing to do
+
+    assertThat(statusOf(old)).isEqualTo(BookingStatus.EXPIRED);
+    assertThat(statusOf(fresh)).isEqualTo(BookingStatus.PENDING_PAYMENT);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM outbox WHERE aggregate_id = ? AND event_type LIKE '%BookingCancelled'",
+                Integer.class, old.toString()))
+        .isEqualTo(1);
+  }
+
+  @Test
   void forgetsKeysAfterSevenDays() throws Exception {
     create("old", "item-1", 1);
     create("new", "item-2", 1);

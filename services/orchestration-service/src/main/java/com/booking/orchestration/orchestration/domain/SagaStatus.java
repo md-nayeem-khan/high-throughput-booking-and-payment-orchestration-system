@@ -32,6 +32,11 @@ public enum SagaStatus {
     return this == CONFIRMING_BOOKING || this == CAPTURING;
   }
 
+  /** The statuses of sagas that no longer drive their booking: done, or waiting for a person. */
+  public static Set<SagaStatus> finishedOrWaiting() {
+    return Set.of(COMPLETED, AUTH_FAILED, COMPENSATED, MANUAL_REVIEW);
+  }
+
   /** The statuses the recovery sweep re-drives. */
   public static Set<SagaStatus> recoverable() {
     return Set.of(

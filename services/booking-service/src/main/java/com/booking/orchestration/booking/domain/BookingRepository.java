@@ -41,9 +41,13 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
   @Query("SELECT b.id FROM Booking b WHERE b.status = QUEUED ORDER BY b.createdAt")
   List<UUID> findQueuedIds(Limit limit);
 
-  /** Overdue holds nothing is paying for. Those being paid for are the orchestrator's to expire. */
+  /**
+   * Holds nothing is paying for that are overdue, or were created before `staleBefore` and are
+   * still unpaid. Those being paid for are the orchestrator's to expire.
+   */
   @Query(
-      "SELECT b.id FROM Booking b WHERE b.status = PENDING_PAYMENT AND b.expiresAt <= :now"
-          + " AND b.paymentInFlight = false ORDER BY b.expiresAt")
-  List<UUID> findExpiredIds(@Param("now") Instant now, Limit limit);
+      "SELECT b.id FROM Booking b WHERE b.status = PENDING_PAYMENT AND b.paymentInFlight = false"
+          + " AND (b.expiresAt <= :now OR b.createdAt <= :staleBefore) ORDER BY b.createdAt")
+  List<UUID> findExpiredIds(
+      @Param("now") Instant now, @Param("staleBefore") Instant staleBefore, Limit limit);
 }

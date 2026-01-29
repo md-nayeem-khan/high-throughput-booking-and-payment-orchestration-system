@@ -43,7 +43,8 @@ booking:
     per-user: 3
     per-item: 1
   expiry:
-    interval: PT30S
+    interval: PT1M            # the booking expiration job
+    pending-max-age: PT5M     # an unpaid booking this old is expired, whatever its hold deadline
   inventory:
     base-url: ${INVENTORY_SERVICE_URI:http://localhost:8002}
     timeout: 2s

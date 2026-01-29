@@ -1,5 +1,8 @@
 package com.booking.orchestration.orchestration.client;
 
+import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -21,6 +24,22 @@ class HttpPaymentClient implements PaymentClient {
     this.http =
         Participants.restClient(
             builder, properties.services().payment().toString(), properties.stepTimeout());
+  }
+
+  @Override
+  public List<CapturedPayment> capturedBefore(Duration olderThan, int limit) {
+    var captured =
+        Participants.call(
+            "Payment Service",
+            () ->
+                http.get()
+                    .uri(
+                        "/api/v1/internal/payments/captured?olderThan={olderThan}&limit={limit}",
+                        olderThan,
+                        limit)
+                    .retrieve()
+                    .body(CapturedPayment[].class));
+    return List.of(Objects.requireNonNullElse(captured, new CapturedPayment[0]));
   }
 
   @Override

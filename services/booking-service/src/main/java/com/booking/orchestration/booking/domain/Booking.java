@@ -166,7 +166,12 @@ public class Booking {
     return true;
   }
 
-  /** Ends a hold that ran out of time or payment attempts. */
+  /** Whether the hold's deadline has passed. */
+  public boolean holdHasRunOut(Instant now) {
+    return expiresAt != null && !now.isBefore(expiresAt);
+  }
+
+  /** Ends a hold that ran out of time or payment attempts, or that nobody paid for in time. */
   public boolean expire(StatusReason reason, Instant now) {
     if (status == BookingStatus.EXPIRED) {
       return false;

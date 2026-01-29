@@ -78,3 +78,36 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Fewer than 80% of the sagas of the last 30 minutes completed"
+
+  - name: scheduled-jobs-and-events
+    rules:
+      - alert: ScheduledJobNotRunning
+        # booking-expiration runs every minute, payment-reconciliation every five, saga-recovery every 15 s
+        expr: |
+          time() - job_last_success_timestamp_seconds{job="booking-expiration"} > 300
+            or time() - job_last_success_timestamp_seconds{job="payment-reconciliation"} > 1500
+            or time() - job_last_success_timestamp_seconds{job="saga-recovery"} > 300
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Job {{ $labels.job }} has not finished without failures for {{ $value | humanizeDuration }}"
+
+      - alert: ScheduledJobFailing
+        expr: sum by (job) (increase(job_runs_total{outcome=~"failure|partial"}[15m])) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: "Job {{ $labels.job }} keeps failing"
+
+      - alert: OrphanedPaymentsFound
+        # Money was taken for a booking that was not confirmed: the saga missed something
+        expr: sum(increase(payment_reconciliation_total[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The reconciliation settled orphaned payments: look at why the saga left them"
+
+      - alert: OutboxBacklog
+        expr: max by (application) (outbox_pending) > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.application }} has {{ $value }} events waiting to be sent to Kafka"

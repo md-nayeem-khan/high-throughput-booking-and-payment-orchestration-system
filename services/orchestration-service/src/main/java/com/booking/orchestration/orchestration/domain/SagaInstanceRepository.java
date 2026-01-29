@@ -23,6 +23,12 @@ public interface SagaInstanceRepository extends JpaRepository<SagaInstance, UUID
           + " order by s.nextActionAt")
   List<SagaInstance> findDue(Collection<SagaStatus> statuses, Instant now, Pageable page);
 
+  /** Unfinished sagas that have not moved since `cutoff`, whether or not they are due. */
+  @Query(
+      "select s from SagaInstance s where s.status in :statuses and s.updatedAt <= :cutoff"
+          + " order by s.updatedAt")
+  List<SagaInstance> findStale(Collection<SagaStatus> statuses, Instant cutoff, Pageable page);
+
   long countByStatus(SagaStatus status);
 
   long countByStatusNotIn(Collection<SagaStatus> statuses);
