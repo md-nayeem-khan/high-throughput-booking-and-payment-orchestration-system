@@ -119,6 +119,48 @@
       <artifactId>wiremock-standalone</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- The stubs of the services this one calls, generated from their contracts. They are served by
+         WireMock 3 (see ContractStubs), not by Spring Cloud Contract's stub runner, which needs
+         WireMock 2 and would clash with the WireMock the other tests use. -->
+    <dependency>
+      <groupId>com.booking.orchestration</groupId>
+      <artifactId>inventory-service</artifactId>
+      <version>${project.version}</version>
+      <classifier>stubs</classifier>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.booking.orchestration</groupId>
+      <artifactId>booking-service</artifactId>
+      <version>${project.version}</version>
+      <classifier>stubs</classifier>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.booking.orchestration</groupId>
+      <artifactId>payment-service</artifactId>
+      <version>${project.version}</version>
+      <classifier>stubs</classifier>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
   </dependencies>
 
   <build>

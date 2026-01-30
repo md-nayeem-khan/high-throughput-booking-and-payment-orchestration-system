@@ -1,0 +1,11 @@
+description: A booking nobody knows is a 404
+name: find_unknown_booking
+request:
+  method: GET
+  url: /api/v1/internal/bookings/6c2f8e0a-0000-4000-8000-0000000000b2
+response:
+  status: 404
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: NOT_FOUND

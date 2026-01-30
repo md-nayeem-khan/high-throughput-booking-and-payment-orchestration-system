@@ -4,10 +4,13 @@ import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -33,6 +36,18 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   ResponseEntity<Object> conflict(HttpServletRequest request) {
     return Problems.response(
         ErrorCode.INVALID_STATE, "The booking changed at the same time; fetch it again.", request);
+  }
+
+  /** The database is down, overloaded or locked: nothing was done, so the caller may retry. */
+  @ExceptionHandler({
+    TransientDataAccessException.class,
+    DataAccessResourceFailureException.class,
+    CannotCreateTransactionException.class
+  })
+  ResponseEntity<Object> databaseUnavailable(Exception e, HttpServletRequest request) {
+    log.warn("The database is unavailable: {}", e.getClass().getSimpleName());
+    return Problems.response(
+        ErrorCode.SERVICE_UNAVAILABLE, "The service is busy; try again shortly.", request);
   }
 
   @ExceptionHandler(Exception.class)

@@ -1,0 +1,16 @@
+description: Nothing is held when the item has too few units left
+name: reserve_sold_out
+request:
+  method: POST
+  url: /api/v1/inventory/sold-out/reserve
+  headers:
+    Content-Type: application/json
+  body:
+    bookingId: "6c2f8e0a-0000-4000-8000-000000000002"
+    quantity: 1
+response:
+  status: 409
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: SOLD_OUT

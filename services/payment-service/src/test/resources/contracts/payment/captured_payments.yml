@@ -1,0 +1,17 @@
+description: The reconciliation asks which payments were captured a while ago
+name: captured_payments
+request:
+  method: GET
+  urlPath: /api/v1/internal/payments/captured
+  queryParameters:
+    olderThan: PT2M
+    limit: "100"
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    - paymentId: "6c2f8e0a-0000-4000-8000-0000000000c1"
+      bookingId: "6c2f8e0a-0000-4000-8000-0000000000b1"
+      amountMinor: 25800
+      currency: USD

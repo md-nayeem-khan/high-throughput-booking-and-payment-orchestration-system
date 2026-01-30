@@ -1,0 +1,12 @@
+description: The saga frees the units of a booking it compensates
+name: release_units
+request:
+  method: POST
+  url: /api/v1/inventory/item-1/release
+  headers:
+    Content-Type: application/json
+  body:
+    bookingId: "6c2f8e0a-0000-4000-8000-000000000001"
+    reason: COMPENSATION
+response:
+  status: 204

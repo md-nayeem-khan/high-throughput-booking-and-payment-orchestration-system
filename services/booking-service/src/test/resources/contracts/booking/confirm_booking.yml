@@ -1,0 +1,12 @@
+description: The saga marks a booking as paid for
+name: confirm_booking
+request:
+  method: POST
+  url: /api/v1/internal/bookings/6c2f8e0a-0000-4000-8000-0000000000b1/confirm
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    bookingId: "6c2f8e0a-0000-4000-8000-0000000000b1"
+    status: CONFIRMED

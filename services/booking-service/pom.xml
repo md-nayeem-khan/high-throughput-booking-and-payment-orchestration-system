@@ -121,10 +121,52 @@
       <artifactId>rest-assured</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-contract-verifier</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- The stubs of the services this one calls, generated from their contracts. They are served by
+         WireMock 3 (see ContractStubs), not by Spring Cloud Contract's stub runner, which needs
+         WireMock 2 and would clash with the WireMock the other tests use. -->
+    <dependency>
+      <groupId>com.booking.orchestration</groupId>
+      <artifactId>inventory-service</artifactId>
+      <version>${project.version}</version>
+      <classifier>stubs</classifier>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
   </dependencies>
 
   <build>
     <plugins>
+      <!-- Stale-file detection, so that the generated contract tests are compiled on every build -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <useIncrementalCompilation>false</useIncrementalCompilation>
+        </configuration>
+      </plugin>
+      <!-- Contract tests: the contracts in src/test/resources/contracts generate the producer's tests
+           and the stubs its consumers test against (target/*-stubs.jar) -->
+      <plugin>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-contract-maven-plugin</artifactId>
+        <version>${spring-cloud-contract.version}</version>
+        <extensions>true</extensions>
+        <configuration>
+          <testFramework>JUNIT5</testFramework>
+          <testMode>MOCKMVC</testMode>
+          <baseClassForTests>com.booking.orchestration.booking.web.ContractBase</baseClassForTests>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>

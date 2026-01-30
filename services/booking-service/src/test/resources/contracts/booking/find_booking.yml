@@ -1,0 +1,13 @@
+description: The reconciliation reads a booking by id
+name: find_booking
+request:
+  method: GET
+  url: /api/v1/internal/bookings/6c2f8e0a-0000-4000-8000-0000000000b1
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    bookingId: "6c2f8e0a-0000-4000-8000-0000000000b1"
+    status: PENDING_PAYMENT
+    itemId: item-1
