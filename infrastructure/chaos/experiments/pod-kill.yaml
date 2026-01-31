@@ -1,0 +1,25 @@
+# One random pod of the platform is killed every Monday. With two replicas per service (see
+# infrastructure/k8s/services.yaml) and a PodDisruptionBudget, users should notice nothing.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: weekly-pod-kill
+  namespace: booking-platform
+spec:
+  schedule: "0 3 * * 1"
+  concurrencyPolicy: Forbid
+  historyLimit: 4
+  type: PodChaos
+  podChaos:
+    action: pod-kill
+    mode: one
+    gracePeriod: 0   # killed without a graceful shutdown: the hard case
+    selector:
+      namespaces: ["booking-platform"]
+      labelSelectors:
+        app.kubernetes.io/part-of: booking-platform
+      # The infrastructure has experiments of its own
+      expressionSelectors:
+        - key: app.kubernetes.io/name
+          operator: NotIn
+          values: ["kafka", "postgresql", "redis"]

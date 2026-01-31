@@ -1,0 +1,44 @@
+# A pod is killed, and then the platform's recovery is checked: the workflow fails if it is not
+# healthy again in time. Start it with: kubectl create -f infrastructure/chaos/workflows/pod-kill-and-verify.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Workflow
+metadata:
+  generateName: pod-kill-and-verify-
+  namespace: booking-platform
+spec:
+  entry: experiment-then-verify
+  templates:
+    - name: experiment-then-verify
+      templateType: Serial
+      deadline: 15m
+      children: [kill-a-pod, wait-a-little, verify-recovery]
+    - name: kill-a-pod
+      templateType: PodChaos
+      deadline: 30s
+      podChaos:
+        action: pod-kill
+        mode: one
+        selector:
+          namespaces: ["booking-platform"]
+          labelSelectors:
+            app.kubernetes.io/part-of: booking-platform
+    - name: wait-a-little
+      templateType: Suspend
+      deadline: 30s
+    - name: verify-recovery
+      templateType: Task
+      deadline: 10m
+      task:
+        container:
+          name: verify
+          image: bitnami/kubectl:1.29
+          command: ["sh", "/scripts/verify-recovery.sh"]
+          env:
+            - {name: NAMESPACE, value: booking-platform}
+            - {name: TIMEOUT, value: "300"}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts}
+        volumes:
+          - name: scripts
+            configMap:
+              name: chaos-verify-scripts   # kubectl create configmap chaos-verify-scripts --from-file=infrastructure/chaos/verify-recovery.sh

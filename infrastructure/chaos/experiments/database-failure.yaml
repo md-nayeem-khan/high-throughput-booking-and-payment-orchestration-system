@@ -1,0 +1,20 @@
+# Once a month PostgreSQL fails for a minute. Readiness probes fail, the gateway sheds load with 503,
+# and nothing is lost: transactions that did not commit are retried by the clients (idempotency keys).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: monthly-database-failure
+  namespace: booking-platform
+spec:
+  schedule: "30 4 1 * *"
+  concurrencyPolicy: Forbid
+  historyLimit: 3
+  type: PodChaos
+  podChaos:
+    action: pod-failure
+    mode: one
+    duration: "1m"
+    selector:
+      namespaces: ["booking-platform"]
+      labelSelectors:
+        app.kubernetes.io/name: postgresql

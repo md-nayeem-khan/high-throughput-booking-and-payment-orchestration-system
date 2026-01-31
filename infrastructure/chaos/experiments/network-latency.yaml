@@ -1,0 +1,31 @@
+# Every night, calls between the services get slower for 10 minutes. Timeouts, retries and circuit
+# breakers (docs/resilience.md) should keep the booking path within its limits.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: daily-network-latency
+  namespace: booking-platform
+spec:
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  historyLimit: 7
+  type: NetworkChaos
+  networkChaos:
+    action: delay
+    mode: all
+    duration: "10m"
+    selector:
+      namespaces: ["booking-platform"]
+      labelSelectors:
+        app.kubernetes.io/part-of: booking-platform
+    delay:
+      latency: "200ms"
+      jitter: "50ms"
+      correlation: "50"
+    direction: both
+    target:
+      mode: all
+      selector:
+        namespaces: ["booking-platform"]
+        labelSelectors:
+          app.kubernetes.io/part-of: booking-platform

@@ -1,0 +1,20 @@
+# Once a month the Kafka brokers fail for two minutes. Bookings must still be accepted: events wait in
+# the outbox tables and the relay sends them when Kafka is back (ADR-008). Consumers read them once.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata:
+  name: monthly-kafka-failure
+  namespace: booking-platform
+spec:
+  schedule: "0 4 1 * *"
+  concurrencyPolicy: Forbid
+  historyLimit: 3
+  type: PodChaos
+  podChaos:
+    action: pod-failure
+    mode: all
+    duration: "2m"
+    selector:
+      namespaces: ["booking-platform"]
+      labelSelectors:
+        app.kubernetes.io/name: kafka
