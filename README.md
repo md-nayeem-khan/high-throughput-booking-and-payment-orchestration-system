@@ -107,6 +107,23 @@ curl -X PUT http://localhost:8002/api/v1/admin/inventory/concert-1/capacity \
 | `notification-service` | 8005 | `notification_db` |
 | `common` | library | — |
 
+**Everything in Docker** (profile `apps`). Each service has a multi-stage [Dockerfile](services/booking-service/Dockerfile) (Maven build, then a distroless Java 17 runtime that runs as a non-root user with a health check and a memory-sized JVM). The images are tagged with the Git commit they were built from.
+
+```bash
+sh infrastructure/dev/dev-token.sh > /dev/null             # the local signing key the services trust
+sh scripts/docker-build.sh                                  # booking-platform/<service>:<short sha>
+GIT_SHA=$(git rev-parse --short HEAD) docker compose --profile apps up -d --wait
+# or build and start in one step: docker compose --profile apps up -d --build --wait
+TOKEN=$(sh infrastructure/dev/dev-token.sh alice)
+curl -i http://localhost:8001/actuator/health
+curl -i http://localhost:8001/api/v1/bookings -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $(date +%s)" -H "Content-Type: application/json" \
+  -d '{"itemId":"concert-1","quantity":2}'
+docker compose --profile apps down                          # add -v to delete the data
+```
+
+Compose starts them in dependency order: the databases, Kafka, the Schema Registry and Redis must be healthy first, the gateway waits for the four services behind it. Every service is limited to 1 CPU and 768 MB, and takes its settings from environment variables (see the `x-service` block in [docker-compose.yml](docker-compose.yml)). To have Prometheus scrape the containers instead of the host, set `PROMETHEUS_CONFIG=./observability/prometheus/prometheus-compose.yml` in `.env`. The services accept the local dev tokens (`APP_PROFILES=dev-token`); the gateway checks tokens against a real identity provider, so call the services directly (ports 8001-8005) until one is configured with `JWT_ISSUER` and `JWT_JWK_SET_URI`. The image health check is a Java class ([HealthProbe](services/common/src/main/java/com/booking/orchestration/common/health/HealthProbe.java)), because the image has no shell or curl.
+
 **Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318, and with `--profile elk` Elasticsearch 19200, Logstash 15000 and [Kibana](http://localhost:15601) 15601. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
 
 **Kafka and Redis clusters** (opt-in). [docker-compose.cluster.yml](docker-compose.cluster.yml) is for behaviour a single node cannot show, such as broker loss and failover. It needs about 2 GB of memory for Docker on top of anything else running, and can run beside the single-node stack.
@@ -221,9 +238,12 @@ The design came first: the services under [services/](services/) are runnable sk
 
 - **Unit**: JUnit 5 + Mockito; coverage target > 80 % (NFR7.4)
 - **Integration**: Testcontainers (PostgreSQL, Kafka, Redis) — outbox relay, idempotency gate, and state-guard behavior are integration-tested, not mocked
-- **Contract**: Spring Cloud Contract on every PR
-- **Load**: k6/Gatling scenarios mirroring the capacity model (baseline / spike / flash-sale funnel); CI gates per future-improvements §4.2
-- **Chaos**: failure-catalog scenarios (§9 matrix) exercised via Toxiproxy locally, Chaos Mesh in-cluster
+- **Contract**: Spring Cloud Contract. Inventory, Booking and Payment own YAML contracts (`src/test/resources/contracts`); each build generates MockMvc tests that check the service keeps its promise, and a `stubs` jar that Booking and Orchestration serve with WireMock to check their clients (`ContractClientsTest`, `InventoryContractTest`)
+- **Failure**: `OutboxKafkaOutageIT` pauses the Kafka broker and shows events wait in the outbox and drain, in order, once it is back; `DatabaseOutageIT` locks the bookings table and shows a 503 with `Retry-After`, nothing stored, and a clean retry
+- **Load**: Gatling simulations in [load-tests/](load-tests/README.md): normal (1 000 users / 10 min), peak (10 000 / 5 min), spike (0 to 10 000 in 1 min), soak (5 000 / 1 h); create-booking P99 must stay under 300 ms
+- **Chaos**: Chaos Mesh experiments in [infrastructure/chaos/](infrastructure/chaos/README.md): pod kill weekly, network latency daily, Kafka and database failures monthly, each followed by `verify-recovery.sh`
+
+**Events and jobs.** Every service writes its events to its own `outbox` table in the transaction that changes its data; a relay publishes them to Kafka as Avro (Confluent Schema Registry) with an idempotent producer. Notification, Audit and Analytics consume them with retries and a `<topic>.DLT` dead-letter topic. Scheduled jobs, all idempotent and reporting `job.*` metrics: booking expiration (every minute, PENDING over 5 minutes), orphaned-payment reconciliation (every 5 minutes) and saga recovery (at startup and every sweep, for sagas stale over 30 s).
 
 ---
 

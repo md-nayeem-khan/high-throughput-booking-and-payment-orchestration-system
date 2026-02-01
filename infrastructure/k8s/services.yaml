@@ -43,7 +43,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: api-gateway
-          image: registry.hub.docker.com/booking/api-gateway:latest
+          image: booking-platform/api-gateway:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -150,7 +150,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: booking-service
-          image: registry.hub.docker.com/booking/booking-service:latest
+          image: booking-platform/booking-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -255,7 +255,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: inventory-service
-          image: registry.hub.docker.com/booking/inventory-service:latest
+          image: booking-platform/inventory-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -360,7 +360,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: payment-service
-          image: registry.hub.docker.com/booking/payment-service:latest
+          image: booking-platform/payment-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -465,7 +465,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: orchestration-service
-          image: registry.hub.docker.com/booking/orchestration-service:latest
+          image: booking-platform/orchestration-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -570,7 +570,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: notification-service
-          image: registry.hub.docker.com/booking/notification-service:latest
+          image: booking-platform/notification-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

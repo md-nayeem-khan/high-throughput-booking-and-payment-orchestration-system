@@ -1,7 +1,42 @@
-# Local development infrastructure. Services run on the host (see README).
-# Single-node by design: docker-compose.cluster.yml has the Kafka and Redis clusters.
+# Local development infrastructure, and with "--profile apps" the whole platform.
+# Without a profile only the infrastructure starts, and the services run on the host (see README).
+# With "docker compose --profile apps up -d --build" the API gateway and the five services run in
+# containers too. Single-node by design: docker-compose.cluster.yml has the Kafka and Redis clusters.
 # Host ports avoid the usual defaults; override them through .env (see .env.example).
 name: booking-platform
+
+# What the services have in common. Resource limits are in the docker-compose sense: a container
+# cannot take more than this, and its JVM sizes itself from it (MaxRAMPercentage=75).
+x-service: &service
+  profiles: ["apps"]
+  restart: unless-stopped
+  stop_grace_period: 40s # the services drain in-flight work for up to 30 s
+  environment: &service-env
+    SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    SCHEMA_REGISTRY_URL: http://schema-registry:8081
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    # Local development: the services accept the tokens of infrastructure/dev/dev-token.sh.
+    # With a real identity provider, set SPRING_PROFILES_ACTIVE to empty and JWT_ISSUER and
+    # JWT_JWK_SET_URI in .env.
+    SPRING_PROFILES_ACTIVE: ${APP_PROFILES-dev-token}
+    JWT_PUBLIC_KEY_LOCATION: file:/dev-idp/public.pem
+    JWT_ISSUER: ${JWT_ISSUER:-https://idp.local}
+    JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://localhost/.well-known/jwks.json}
+    BOOKING_SERVICE_URI: http://booking-service:8001
+    INVENTORY_SERVICE_URI: http://inventory-service:8002
+    PAYMENT_SERVICE_URI: http://payment-service:8003
+    ORCHESTRATION_SERVICE_URI: http://orchestration-service:8004
+  volumes:
+    - ./target/dev-idp:/dev-idp:ro
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 768M
+      reservations:
+        memory: 384M
 
 services:
   postgres:
@@ -86,7 +121,8 @@ services:
     ports:
       - "127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"
     volumes:
-      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # With the apps profile, set PROMETHEUS_CONFIG=./observability/prometheus/prometheus-compose.yml
+      - ${PROMETHEUS_CONFIG:-./observability/prometheus/prometheus.yml}:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     healthcheck:
@@ -219,6 +255,203 @@ services:
       - ./infrastructure/elk/setup.sh:/setup.sh:ro
       - ./infrastructure/elk/kibana:/kibana:ro
     restart: "no"
+
+  # ---- The platform itself (profile "apps") ----------------------------------------------------
+  # Database credentials are the development ones of infrastructure/postgres/init-databases.sh.
+
+  booking-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/booking-service/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: booking-platform/booking-service:${GIT_SHA:-dev}
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/booking_db
+      SPRING_DATASOURCE_USERNAME: booking_user
+      SPRING_DATASOURCE_PASSWORD: booking_pass
+      SERVER_PORT: 8001
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell: the check is a Java class (see HealthProbe)
+      test: ["CMD", "java", "-cp", "/app/app.jar", "-Dloader.main=com.booking.orchestration.common.health.HealthProbe", "org.springframework.boot.loader.launch.PropertiesLauncher", "8001"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  inventory-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/inventory-service/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: booking-platform/inventory-service:${GIT_SHA:-dev}
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
+      SPRING_DATASOURCE_USERNAME: inventory_user
+      SPRING_DATASOURCE_PASSWORD: inventory_pass
+      SERVER_PORT: 8002
+    ports:
+      - "127.0.0.1:8002:8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell: the check is a Java class (see HealthProbe)
+      test: ["CMD", "java", "-cp", "/app/app.jar", "-Dloader.main=com.booking.orchestration.common.health.HealthProbe", "org.springframework.boot.loader.launch.PropertiesLauncher", "8002"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  payment-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: booking-platform/payment-service:${GIT_SHA:-dev}
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
+      SPRING_DATASOURCE_USERNAME: payment_user
+      SPRING_DATASOURCE_PASSWORD: payment_pass
+      SERVER_PORT: 8003
+    ports:
+      - "127.0.0.1:8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell: the check is a Java class (see HealthProbe)
+      test: ["CMD", "java", "-cp", "/app/app.jar", "-Dloader.main=com.booking.orchestration.common.health.HealthProbe", "org.springframework.boot.loader.launch.PropertiesLauncher", "8003"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  orchestration-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/orchestration-service/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: booking-platform/orchestration-service:${GIT_SHA:-dev}
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/saga_db
+      SPRING_DATASOURCE_USERNAME: saga_user
+      SPRING_DATASOURCE_PASSWORD: saga_pass
+      SERVER_PORT: 8004
+    ports:
+      - "127.0.0.1:8004:8004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell: the check is a Java class (see HealthProbe)
+      test: ["CMD", "java", "-cp", "/app/app.jar", "-Dloader.main=com.booking.orchestration.common.health.HealthProbe", "org.springframework.boot.loader.launch.PropertiesLauncher", "8004"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  notification-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: booking-platform/notification-service:${GIT_SHA:-dev}
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
+      SPRING_DATASOURCE_USERNAME: notification_user
+      SPRING_DATASOURCE_PASSWORD: notification_pass
+      SERVER_PORT: 8005
+    ports:
+      - "127.0.0.1:8005:8005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell: the check is a Java class (see HealthProbe)
+      test: ["CMD", "java", "-cp", "/app/app.jar", "-Dloader.main=com.booking.orchestration.common.health.HealthProbe", "org.springframework.boot.loader.launch.PropertiesLauncher", "8005"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  api-gateway:
+    <<: *service
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: booking-platform/api-gateway:${GIT_SHA:-dev}
+    environment:
+      <<: *service-env
+      MANAGEMENT_PORT: 8010
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8010:8010"
+    depends_on:
+      redis:
+        condition: service_healthy
+      booking-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      orchestration-service:
+        condition: service_healthy
+    healthcheck:
+      # The image has no shell: the check is a Java class (see HealthProbe)
+      test: ["CMD", "java", "-cp", "/app/app.jar", "-Dloader.main=com.booking.orchestration.common.health.HealthProbe", "org.springframework.boot.loader.launch.PropertiesLauncher", "8010"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
 volumes:
   postgres-data:

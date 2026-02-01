@@ -1,0 +1,9 @@
+.git
+.idea
+.vscode
+**/target
+**/node_modules
+docs
+planning
+*.md
+!README.md
