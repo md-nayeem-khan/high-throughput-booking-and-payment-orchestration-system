@@ -1,0 +1,56 @@
+{{- $ctx := dict "root" . "name" "booking-platform" -}}
+# Settings every service reads (envFrom). Per-service ones (database, secrets) are in each Deployment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: booking-platform
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+data:
+  PLATFORM_ENVIRONMENT: {{ .Values.global.environment | quote }}
+  SPRING_PROFILES_ACTIVE: {{ include "bp.springProfiles" . | quote }}
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: {{ include "bp.kafkaBootstrap" . | quote }}
+  SCHEMA_REGISTRY_URL: {{ include "bp.schemaRegistryUrl" . | quote }}
+  REDIS_HOST: {{ include "bp.redisHost" . | quote }}
+  REDIS_PORT: {{ include "bp.redisPort" . | quote }}
+  {{- with .Values.config.tracing.otlpEndpoint }}
+  OTLP_TRACING_ENDPOINT: {{ . | quote }}
+  TRACING_SAMPLE_RATE: {{ $.Values.config.tracing.sampleRate | quote }}
+  {{- else }}
+  # No collector: trace ids are still made and passed on (they correlate the logs), but nothing is
+  # sampled, so no span is exported
+  TRACING_SAMPLE_RATE: "0.0"
+  {{- end }}
+  {{- with .Values.config.logstash.host }}
+  PLATFORM_LOGGING_LOGSTASH_HOST: {{ . | quote }}
+  PLATFORM_LOGGING_LOGSTASH_PORT: {{ $.Values.config.logstash.port | quote }}
+  {{- end }}
+  TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
+  CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}
+  {{- if .Values.auth.devToken.enabled }}
+  JWT_PUBLIC_KEY_LOCATION: file:/dev-idp/public.pem
+  {{- end }}
+  {{- /* The gateway always validates against the identity provider, also with dev-token */}}
+  JWT_ISSUER: {{ .Values.auth.issuer | default (and .Values.auth.devToken.enabled "https://idp.local") | required "auth.issuer is required" | quote }}
+  JWT_JWK_SET_URI: {{ .Values.auth.jwkSetUri | default (and .Values.auth.devToken.enabled "http://localhost/.well-known/jwks.json") | required "auth.jwkSetUri is required" | quote }}
+  JWT_AUDIENCE: {{ .Values.auth.audience | quote }}
+  BOOKING_SERVICE_URI: http://booking-service:{{ (index .Values.services "booking-service").port }}
+  INVENTORY_SERVICE_URI: http://inventory-service:{{ (index .Values.services "inventory-service").port }}
+  PAYMENT_SERVICE_URI: http://payment-service:{{ (index .Values.services "payment-service").port }}
+  ORCHESTRATION_SERVICE_URI: http://orchestration-service:{{ (index .Values.services "orchestration-service").port }}
+  {{- range $key, $value := .Values.config.extra }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- if .Values.auth.devToken.enabled }}
+---
+# The public key of infrastructure/dev/dev-token.sh. Development clusters only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: booking-platform-dev-idp
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+data:
+  public.pem: |
+    {{- required "auth.devToken.publicKey is required: --set-file auth.devToken.publicKey=target/dev-idp/public.pem" .Values.auth.devToken.publicKey | nindent 4 }}
+{{- end }}

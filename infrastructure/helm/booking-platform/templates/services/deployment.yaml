@@ -1,0 +1,177 @@
+{{- range $name, $_ := .Values.services }}
+{{- $svc := include "bp.serviceValues" (dict "root" $ "name" $name) | fromYaml }}
+{{- if $svc.enabled }}
+{{- $ctx := dict "root" $ "name" $name }}
+{{- $probePort := ternary "management" "http" (hasKey $svc "managementPort") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  {{- if not $svc.autoscaling.enabled }}
+  replicas: {{ $svc.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "bp.selectorLabels" $ctx | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      {{- toYaml $svc.rollingUpdate | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bp.labels" $ctx | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: {{ default $svc.port $svc.managementPort | quote }}
+        # A changed configuration rolls the pods
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+        {{- with $svc.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      # The services do not talk to the Kubernetes API
+      automountServiceAccountToken: false
+      # No service links: names resolve through DNS, and links set variables such as KAFKA_PORT
+      # that the images read as their own settings
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "bp.podSecurityContext" $ | nindent 8 }}
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Spread over zones and nodes, so losing one takes only part of a service
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "bp.selectorLabels" $ctx | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "bp.selectorLabels" $ctx | nindent 14 }}
+      {{- with $svc.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $svc.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "bp.serviceImage" $ctx }}
+          imagePullPolicy: {{ $.Values.global.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+            {{- if $svc.managementPort }}
+            - name: management
+              containerPort: {{ $svc.managementPort }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: booking-platform
+          env:
+            - name: SERVER_PORT
+              value: {{ $svc.port | quote }}
+            {{- if $svc.managementPort }}
+            - name: MANAGEMENT_PORT
+              value: {{ $svc.managementPort | quote }}
+            {{- end }}
+            {{- with $svc.database }}
+            - name: SPRING_DATASOURCE_URL
+              value: {{ include "bp.jdbcUrl" (dict "root" $ "database" .) | quote }}
+            - name: SPRING_DATASOURCE_USERNAME
+              value: {{ printf "%s_user" . | quote }}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bp.secretName" $ }}
+                  key: {{ printf "%s-db-password" . }}
+            {{- end }}
+            {{- if has "redis" $svc.uses }}
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bp.secretName" $ }}
+                  key: redis-password
+            {{- end }}
+            {{- range $env, $key := $svc.secretEnv }}
+            - name: {{ $env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bp.secretName" $ }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+            {{- range $env, $value := $svc.env }}
+            - name: {{ $env }}
+              value: {{ $value | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            {{- include "bp.containerSecurityContext" $ | nindent 12 }}
+          volumeMounts:
+            # The only writable place: Tomcat's work files and the JVM's
+            - name: tmp
+              mountPath: /tmp
+            {{- if $.Values.auth.devToken.enabled }}
+            - name: dev-idp
+              mountPath: /dev-idp
+              readOnly: true
+            {{- end }}
+          # Kubernetes stops sending traffic when the pod is marked terminating, but endpoints take
+          # a moment to follow: keep serving meanwhile, then shut down gracefully (30 s).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $svc.preStopSleepSeconds }}
+          # Slow starts (Flyway, Kafka) are not failures: up to 3 minutes
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: {{ $probePort }}
+            periodSeconds: 5
+            failureThreshold: 36
+          # Restarts the pod only if the process itself is broken, never because a dependency is down
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: {{ $probePort }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Takes the pod out of the service while it cannot serve (database down, shutting down)
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: {{ $probePort }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if $.Values.auth.devToken.enabled }}
+        - name: dev-idp
+          configMap:
+            name: booking-platform-dev-idp
+        {{- end }}
+{{- end }}
+{{- end }}

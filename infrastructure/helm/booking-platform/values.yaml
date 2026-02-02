@@ -1,0 +1,304 @@
+# Defaults of the chart. values-dev.yaml, values-staging.yaml and values-prod.yaml override them per
+# environment; pass one with -f. Install one release per namespace: the resources have fixed names
+# (api-gateway, kafka, postgresql, ...), because the services and the chaos experiments find each other
+# by them.
+
+global:
+  image:
+    # Registry and path in front of the image name, e.g. ghcr.io/acme. Empty: local images.
+    registry: ""
+    repositoryPrefix: booking-platform
+    # The Git commit the images were built from (scripts/docker-build.sh, the pipeline).
+    # Empty: the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+  # Shown in the labels and the shared configuration
+  environment: dev
+
+# ---------------------------------------------------------------------------------------------------
+# Shared configuration of every service (ConfigMap "booking-platform", read with envFrom)
+config:
+  # Spring profiles. json: one JSON object per log line, for the log collector (docs/observability.md)
+  springProfiles: json
+  tracing:
+    # Share of the requests that are traced (0.0 - 1.0)
+    sampleRate: "1.0"
+    # OTLP/HTTP endpoint of the trace collector; empty samples nothing, so nothing is sent
+    otlpEndpoint: ""
+  logstash:
+    # With the "elk" profile, where the services ship their logs
+    host: ""
+    port: 5000
+  # Proxies in front of the gateway that append to X-Forwarded-For (the ingress controller)
+  trustedProxies: 1
+  # Comma-separated origins allowed to call the API from a browser; empty allows none
+  corsAllowedOrigins: ""
+  # Any further variables for every service
+  extra: {}
+
+# Whom the services trust. The gateway and the services validate every token themselves.
+auth:
+  issuer: ""
+  jwkSetUri: ""
+  # Optional; when set, tokens must carry it in `aud`
+  audience: ""
+  # Local development only: accept the tokens of infrastructure/dev/dev-token.sh.
+  #   --set auth.devToken.enabled=true --set-file auth.devToken.publicKey=target/dev-idp/public.pem
+  devToken:
+    enabled: false
+    publicKey: ""
+
+# ---------------------------------------------------------------------------------------------------
+# Credentials (Secret "booking-platform"). With create: true the chart makes the secret; a password
+# left empty is generated once and kept across upgrades. With create: false, existingSecret names a
+# secret with the same keys, made by something else (a secret manager, kubectl).
+#   postgres-password  <db>-db-password (booking, inventory, payment, saga, notification)
+#   redis-password     payment-gateway-api-key  payment-gateway-webhook-secret
+#   sendgrid-api-key   twilio-auth-token
+secrets:
+  create: true
+  existingSecret: ""
+  postgresPassword: ""
+  redisPassword: ""
+  databasePasswords:
+    booking: ""
+    inventory: ""
+    payment: ""
+    saga: ""
+    notification: ""
+  paymentGateway:
+    apiKey: ""
+    webhookSecret: ""
+  sendgridApiKey: ""
+  twilioAuthToken: ""
+
+# ---------------------------------------------------------------------------------------------------
+# The services. Every key is a service; each gets a Deployment, a Service, a ServiceAccount, a
+# PodDisruptionBudget and, with autoscaling, a HorizontalPodAutoscaler.
+serviceDefaults:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      # No CPU limit: throttling a JVM hurts latency more than sharing spare CPU does
+      memory: 1280Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 85
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+  rollingUpdate:
+    # Never take an instance away before its replacement is ready
+    maxUnavailable: 0
+    maxSurge: 25%
+  # 10 s preStop + 30 s graceful shutdown (spring.lifecycle.timeout-per-shutdown-phase) + margin
+  terminationGracePeriodSeconds: 60
+  preStopSleepSeconds: 10
+  nodeSelector: {}
+  tolerations: []
+  podAnnotations: {}
+
+services:
+  api-gateway:
+    enabled: true
+    port: 8000
+    # Actuator on a port of its own, so metrics are not reachable through the edge
+    managementPort: 8010
+    service:
+      # ClusterIP behind the ingress; LoadBalancer to expose the gateway without one
+      type: ClusterIP
+      annotations: {}
+    uses: [redis]
+    # Pods that may open a connection to this service (NetworkPolicy); the ingress controller is
+    # added for the gateway
+    allowFrom: []
+    env: {}
+    secretEnv: {}
+
+  booking-service:
+    enabled: true
+    port: 8001
+    database: booking
+    uses: [postgresql, kafka, redis]
+    allowFrom: [api-gateway, orchestration-service]
+    env: {}
+    secretEnv: {}
+
+  inventory-service:
+    enabled: true
+    port: 8002
+    database: inventory
+    uses: [postgresql, kafka, redis]
+    allowFrom: [api-gateway, booking-service, orchestration-service]
+    env: {}
+    secretEnv: {}
+
+  payment-service:
+    enabled: true
+    port: 8003
+    database: payment
+    uses: [postgresql, kafka, redis]
+    allowFrom: [api-gateway, orchestration-service]
+    env:
+      # simulated: the built-in mock; http: a provider at PAYMENT_GATEWAY_BASE_URL
+      PAYMENT_GATEWAY_MODE: simulated
+    secretEnv:
+      PAYMENT_GATEWAY_API_KEY: payment-gateway-api-key
+      PAYMENT_GATEWAY_WEBHOOK_SECRET: payment-gateway-webhook-secret
+
+  orchestration-service:
+    enabled: true
+    port: 8004
+    database: saga
+    uses: [postgresql, kafka]
+    allowFrom: [api-gateway]
+    env: {}
+    secretEnv: {}
+
+  notification-service:
+    enabled: true
+    port: 8005
+    database: notification
+    uses: [postgresql, kafka]
+    allowFrom: []
+    env:
+      # log: only logs; sendgrid / twilio: set NOTIFICATION_SENDGRID_FROM, NOTIFICATION_TWILIO_*
+      NOTIFICATION_EMAIL_PROVIDER: log
+      NOTIFICATION_SMS_PROVIDER: log
+    secretEnv:
+      NOTIFICATION_SENDGRID_API_KEY: sendgrid-api-key
+      NOTIFICATION_TWILIO_AUTH_TOKEN: twilio-auth-token
+
+# ---------------------------------------------------------------------------------------------------
+# Edge
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: booking.local
+  # Name of the secret with the certificate; empty serves plain HTTP (local clusters only)
+  tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+  # Where the ingress controller runs: it may reach the gateway
+  ingressControllerNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-nginx
+  # Where Prometheus runs: it may scrape every pod's metrics
+  monitoringNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: monitoring
+  egress:
+    # Limits where pods may connect: DNS, this namespace, and HTTPS outside the cluster (identity
+    # provider, payment gateway, e-mail and SMS providers, trace collector)
+    enabled: true
+    # Addresses inside the cluster are not "outside": pods and services only via the rules above
+    clusterCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+    externalPorts: [443]
+    # Further destinations, as NetworkPolicy egress rules (e.g. a managed database)
+    extraRules: []
+
+# ---------------------------------------------------------------------------------------------------
+# Infrastructure. Each can be turned off and replaced by a managed one (external*).
+
+postgresql:
+  enabled: true
+  image: postgres:15-alpine
+  # One instance: no standby. Production needs the synchronous standby of ADR-007 (Patroni or a
+  # managed database), so values-prod.yaml points at an external one.
+  maxConnections: 200
+  storage:
+    size: 10Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+# Used when postgresql.enabled is false
+externalPostgresql:
+  host: ""
+  port: 5432
+  # Appended to every JDBC URL, e.g. sslmode=verify-full
+  parameters: ""
+
+kafka:
+  enabled: true
+  image: confluentinc/cp-kafka:7.6.1 # Apache Kafka 3.6
+  # KRaft, every broker also a controller. 3 gives the min.insync.replicas=2 of the design.
+  replicas: 1
+  # Any base64 of 16 bytes; fixed, because the brokers' storage is formatted with it
+  clusterId: MkU3OEVBNTcwNTJENDM2Qk
+  storage:
+    size: 20Gi
+    storageClassName: ""
+  heapOpts: "-Xms512m -Xmx512m"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 1536Mi
+  # Created (if missing) after every install and upgrade, each with its dead-letter topic
+  topics:
+    partitions: 12
+    retentionMs: 604800000 # 7 days
+    names:
+      - booking-events
+      - payment-events
+      - inventory-events
+      - saga-commands.booking
+      - saga-commands.inventory
+      - saga-commands.payment
+      - saga-replies
+      - notification-requests
+
+# Used when kafka.enabled is false: host:port,host:port
+externalKafka:
+  bootstrapServers: ""
+
+schemaRegistry:
+  enabled: true
+  image: confluentinc/cp-schema-registry:7.6.1
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 768Mi
+
+# Used when schemaRegistry.enabled is false
+externalSchemaRegistry:
+  url: ""
+
+redis:
+  enabled: true
+  image: redis:7.2-alpine
+  storage:
+    size: 2Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# Used when redis.enabled is false
+externalRedis:
+  host: ""
+  port: 6379

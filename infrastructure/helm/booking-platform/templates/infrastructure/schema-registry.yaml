@@ -1,0 +1,79 @@
+{{- if .Values.schemaRegistry.enabled }}
+{{- $sr := .Values.schemaRegistry }}
+{{- $ctx := dict "root" . "name" "schema-registry" }}
+# The Avro schemas of the events (BACKWARD compatibility). Stateless: they live in a Kafka topic.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: schema-registry
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $sr.replicas }}
+  selector:
+    matchLabels:
+      {{- include "bp.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bp.labels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # No service links: the one of this Service would set SCHEMA_REGISTRY_PORT=tcp://..., which
+      # the image reads as its own setting and refuses
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: schema-registry
+          image: {{ $sr.image }}
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            - name: SCHEMA_REGISTRY_HOST_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: SCHEMA_REGISTRY_LISTENERS
+              value: http://0.0.0.0:8081
+            - name: SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS
+              value: {{ include "bp.kafkaBootstrap" . | quote }}
+            - name: SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR
+              value: {{ min 3 (int .Values.kafka.replicas) | quote }}
+          resources:
+            {{- toYaml $sr.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /subjects
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /subjects
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "bp.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+{{- end }}

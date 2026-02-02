@@ -1,0 +1,118 @@
+# Production. Instance counts of docs/capacity-and-slo.md section 8: the HPA's minimum is the normal
+# count, its maximum the flash-sale one. PostgreSQL is external (Patroni or a managed service with the
+# synchronous standby of ADR-007: RPO 0, failover within 60 s); the chart's single instance cannot
+# give that. Kafka runs three brokers; Redis (cache only) runs in the chart.
+
+global:
+  environment: prod
+  image:
+    registry: ghcr.io/md-nayeem-khan
+    # Tags are commit hashes and never reused
+    pullPolicy: IfNotPresent
+
+config:
+  springProfiles: json
+  tracing:
+    sampleRate: "0.1"
+    otlpEndpoint: http://jaeger-collector.monitoring:4318/v1/traces
+
+auth:
+  issuer: https://auth.booking.example.com/realms/booking
+  jwkSetUri: https://auth.booking.example.com/realms/booking/protocol/openid-connect/certs
+  audience: booking-api
+
+secrets:
+  create: false
+  existingSecret: booking-platform
+
+serviceDefaults:
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1536Mi
+    limits:
+      memory: 2Gi
+  autoscaling:
+    enabled: true
+  pdb:
+    maxUnavailable: 25%
+  nodeSelector:
+    booking-platform/pool: services
+
+services:
+  api-gateway:
+    autoscaling: {minReplicas: 5, maxReplicas: 10}
+  booking-service:
+    autoscaling: {minReplicas: 8, maxReplicas: 20}
+  inventory-service:
+    autoscaling: {minReplicas: 5, maxReplicas: 10}
+  payment-service:
+    autoscaling: {minReplicas: 4, maxReplicas: 8}
+    env:
+      PAYMENT_GATEWAY_MODE: http
+      PAYMENT_GATEWAY_BASE_URL: https://api.payment-provider.example.com
+  orchestration-service:
+    autoscaling: {minReplicas: 4, maxReplicas: 10}
+  notification-service:
+    autoscaling: {minReplicas: 3, maxReplicas: 5}
+    env:
+      NOTIFICATION_EMAIL_PROVIDER: sendgrid
+      NOTIFICATION_SMS_PROVIDER: twilio
+
+ingress:
+  host: api.booking.example.com
+  tlsSecretName: api-tls
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+
+networkPolicy:
+  egress:
+    extraRules:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring
+        ports:
+          - port: 4318
+      # The external PostgreSQL (through its PgBouncer)
+      - to:
+          - ipBlock:
+              cidr: 10.20.0.0/16
+        ports:
+          - port: 5432
+
+postgresql:
+  enabled: false
+
+externalPostgresql:
+  host: postgres-primary.db.internal
+  port: 5432
+  # The provider's CA must be among the image's trusted ones, or mounted and named here
+  parameters: sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt
+
+kafka:
+  replicas: 3
+  storage:
+    size: 200Gi
+  heapOpts: "-Xms4g -Xmx4g"
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      memory: 8Gi
+  topics:
+    partitions: 12
+
+schemaRegistry:
+  replicas: 2
+
+redis:
+  storage:
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      memory: 2Gi

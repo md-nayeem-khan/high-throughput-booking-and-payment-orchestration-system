@@ -1,0 +1,144 @@
+{{- if .Values.postgresql.enabled }}
+{{- $pg := .Values.postgresql }}
+{{- $ctx := dict "root" . "name" "postgresql" }}
+{{- $secret := include "bp.secretName" . }}
+# One PostgreSQL with a database and an owner per service (database-per-service, ADR-007).
+# A single instance, without a standby: development and staging. values-prod.yaml uses an external one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgresql-init
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+data:
+  # Runs only when the data volume is empty. Passwords come from the secret, as variables, so psql
+  # quotes them.
+  init-databases.sh: |
+    #!/bin/sh
+    set -eu
+    for name in {{ keys .Values.secrets.databasePasswords | sortAlpha | join " " }}; do
+      password=$(printenv "$(echo "${name}_DB_PASSWORD" | tr '[:lower:]' '[:upper:]')")
+      psql -v ON_ERROR_STOP=1 -v name="$name" -v password="$password" \
+        --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+    SELECT format('CREATE USER %I WITH PASSWORD %L', :'name' || '_user', :'password') \gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', :'name' || '_db', :'name' || '_user') \gexec
+    SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', :'name' || '_db') \gexec
+    SQL
+    done
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "bp.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgresql
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  serviceName: postgresql
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "bp.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bp.labels" $ctx | nindent 8 }}
+      annotations:
+        checksum/init: {{ .Values.secrets.databasePasswords | keys | sortAlpha | join "," | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      # No service links: names resolve through DNS, and links set variables such as KAFKA_PORT
+      # that the images read as their own settings
+      enableServiceLinks: false
+      # The "postgres" user of the alpine image
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgresql
+          image: {{ $pg.image }}
+          args: ["-c", "max_connections={{ $pg.maxConnections }}"]
+          ports:
+            - name: postgresql
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: postgres-password
+            # A directory below the mount point: a fresh volume may hold lost+found
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            {{- range $db, $_ := .Values.secrets.databasePasswords }}
+            - name: {{ printf "%s_DB_PASSWORD" ($db | upper) }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ printf "%s-db-password" $db }}
+            {{- end }}
+          resources:
+            {{- toYaml $pg.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              # Over TCP, so the socket-only server of the initialisation is not reported ready
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+      volumes:
+        - name: init
+          configMap:
+            name: postgresql-init
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $pg.storage.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.storage.size }}
+{{- end }}

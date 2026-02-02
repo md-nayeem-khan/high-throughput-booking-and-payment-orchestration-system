@@ -1,5 +1,5 @@
 # One random pod of the platform is killed every Monday. With two replicas per service (see
-# infrastructure/k8s/services.yaml) and a PodDisruptionBudget, users should notice nothing.
+# infrastructure/helm/booking-platform) and a PodDisruptionBudget, users should notice nothing.
 apiVersion: chaos-mesh.org/v1alpha1
 kind: Schedule
 metadata:

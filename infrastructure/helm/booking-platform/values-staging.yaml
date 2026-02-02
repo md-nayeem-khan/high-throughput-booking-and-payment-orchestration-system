@@ -1,0 +1,53 @@
+# Staging: production's shape at a smaller size. Three Kafka brokers (min.insync.replicas=2 as in
+# production); PostgreSQL and Redis from the chart. Credentials come from the secret manager.
+
+global:
+  environment: staging
+  image:
+    registry: ghcr.io/md-nayeem-khan
+    pullPolicy: IfNotPresent
+
+config:
+  springProfiles: json
+  tracing:
+    sampleRate: "0.5"
+    otlpEndpoint: http://jaeger-collector.monitoring:4318/v1/traces
+
+auth:
+  issuer: https://auth.staging.booking.example.com/realms/booking
+  jwkSetUri: https://auth.staging.booking.example.com/realms/booking/protocol/openid-connect/certs
+  audience: booking-api
+
+secrets:
+  create: false
+  existingSecret: booking-platform
+
+serviceDefaults:
+  replicas: 2
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+
+ingress:
+  host: api.staging.booking.example.com
+  tlsSecretName: api-staging-tls
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+
+networkPolicy:
+  egress:
+    extraRules:
+      # The trace collector in the monitoring namespace
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring
+        ports:
+          - port: 4318
+
+kafka:
+  replicas: 3
+
+schemaRegistry:
+  replicas: 2

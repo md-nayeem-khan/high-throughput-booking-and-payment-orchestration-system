@@ -1,0 +1,148 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $ctx := dict "root" . "name" "booking-platform" }}
+# Nothing reaches a pod of the namespace unless a policy below lets it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    {{- if $np.egress.enabled }}
+    - Egress
+    {{- end }}
+{{- range $name, $_ := .Values.services }}
+{{- $svc := include "bp.serviceValues" (dict "root" $ "name" $name) | fromYaml }}
+{{- if $svc.enabled }}
+---
+# {{ $name }}: its callers, and Prometheus on the metrics port
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "bp.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- if eq $name "api-gateway" }}
+    - from:
+        - namespaceSelector:
+            {{- toYaml $np.ingressControllerNamespaceSelector | nindent 12 }}
+      ports:
+        - port: http
+    {{- end }}
+    {{- with $svc.allowFrom }}
+    - from:
+        {{- range . }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . }}
+        {{- end }}
+      ports:
+        - port: http
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            {{- toYaml $np.monitoringNamespaceSelector | nindent 12 }}
+      ports:
+        - port: {{ ternary "management" "http" (hasKey $svc "managementPort") }}
+{{- end }}
+{{- end }}
+{{- range $store, $port := dict "postgresql" 5432 "kafka" 9092 "redis" 6379 "schema-registry" 8081 }}
+{{- $enabled := index $.Values (ternary "schemaRegistry" $store (eq $store "schema-registry")) "enabled" }}
+{{- if $enabled }}
+---
+# {{ $store }}: only the services that use it (and, for Kafka, the other brokers)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $store }}
+  labels:
+    {{- include "bp.labels" (dict "root" $ "name" $store) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $store }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $name, $_ := $.Values.services }}
+        {{- $svc := include "bp.serviceValues" (dict "root" $ "name" $name) | fromYaml }}
+        {{- if and $svc.enabled (or (has $store $svc.uses) (and (eq $store "schema-registry") (has "kafka" $svc.uses))) }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $name }}
+        {{- end }}
+        {{- end }}
+        {{- if eq $store "kafka" }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka-topics
+        {{- end }}
+        # Exporters and Prometheus
+        - namespaceSelector:
+            {{- toYaml $np.monitoringNamespaceSelector | nindent 12 }}
+      ports:
+        - port: {{ $port }}
+        {{- if eq $store "kafka" }}
+        - port: 9093 # controllers
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- if $np.egress.enabled }}
+---
+# Where pods may connect: DNS, the pods of this namespace (the policies above decide which), and
+# HTTPS outside the cluster (identity provider, payment gateway, providers, trace collector)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector: {}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $np.egress.clusterCIDRs | nindent 14 }}
+      ports:
+        {{- range $np.egress.externalPorts }}
+        - port: {{ . }}
+        {{- end }}
+    {{- with $np.egress.extraRules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

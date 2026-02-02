@@ -1,0 +1,34 @@
+{{- range $name, $_ := .Values.services }}
+{{- $svc := include "bp.serviceValues" (dict "root" $ "name" $name) | fromYaml }}
+{{- if $svc.enabled }}
+{{- $ctx := dict "root" $ "name" $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+  {{- with ($svc.service).annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ default "ClusterIP" ($svc.service).type }}
+  selector:
+    {{- include "bp.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+---
+# The identity of the service's pods (and, in the mesh, of its mTLS certificate)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
+{{- end }}

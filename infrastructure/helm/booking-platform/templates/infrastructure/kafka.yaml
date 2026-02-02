@@ -1,0 +1,232 @@
+{{- if .Values.kafka.enabled }}
+{{- $k := .Values.kafka }}
+{{- $ctx := dict "root" . "name" "kafka" }}
+{{- $replicas := int $k.replicas }}
+{{- $rf := min 3 $replicas }}
+{{- $minIsr := ternary 2 1 (ge $rf 3) }}
+{{- $domain := printf "kafka-headless.%s.svc.cluster.local" .Release.Namespace }}
+{{- $voters := list }}
+{{- range $i := until $replicas }}{{ $voters = append $voters (printf "%d@kafka-%d.%s:9093" $i $i $domain) }}{{ end }}
+# Kafka in KRaft mode: every broker is also a controller. Three give the min.insync.replicas=2 of the
+# design (an acknowledged message survives the loss of a broker); one is for development.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-headless
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  # The controllers must find each other before any of them is ready
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "bp.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: broker
+      port: 9092
+    - name: controller
+      port: 9093
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "bp.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: broker
+      port: 9092
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  serviceName: kafka-headless
+  replicas: {{ $replicas }}
+  # A quorum needs its voters up together
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "bp.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bp.labels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # No service links: names resolve through DNS, and links set variables such as KAFKA_PORT
+      # that the images read as their own settings
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      affinity:
+        # One broker per node, or losing a node loses more than one replica of a partition
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "bp.selectorLabels" $ctx | nindent 20 }}
+      containers:
+        - name: kafka
+          image: {{ $k.image }}
+          # The node id is the pod's ordinal (kafka-0 is node 0)
+          command: ["bash", "-c"]
+          args:
+            - |
+              export KAFKA_NODE_ID="${HOSTNAME##*-}"
+              export KAFKA_ADVERTISED_LISTENERS="INTERNAL://${HOSTNAME}.{{ $domain }}:9092"
+              exec /etc/confluent/docker/run
+          ports:
+            - name: broker
+              containerPort: 9092
+            - name: controller
+              containerPort: 9093
+          env:
+            - name: CLUSTER_ID
+              value: {{ $k.clusterId | quote }}
+            - name: KAFKA_PROCESS_ROLES
+              value: broker,controller
+            - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+              value: {{ join "," $voters | quote }}
+            - name: KAFKA_CONTROLLER_LISTENER_NAMES
+              value: CONTROLLER
+            - name: KAFKA_LISTENERS
+              value: INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+            - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
+              value: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+            - name: KAFKA_INTER_BROKER_LISTENER_NAME
+              value: INTERNAL
+            - name: KAFKA_LOG_DIRS
+              value: /var/lib/kafka/data/logs
+            - name: KAFKA_DEFAULT_REPLICATION_FACTOR
+              value: {{ $rf | quote }}
+            - name: KAFKA_MIN_INSYNC_REPLICAS
+              value: {{ $minIsr | quote }}
+            - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+              value: {{ $rf | quote }}
+            - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+              value: {{ $rf | quote }}
+            - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+              value: {{ $minIsr | quote }}
+            # Topics are created by the kafka-topics job, with their dead-letter topics
+            - name: KAFKA_AUTO_CREATE_TOPICS_ENABLE
+              value: "false"
+            - name: KAFKA_HEAP_OPTS
+              value: {{ $k.heapOpts | quote }}
+          resources:
+            {{- toYaml $k.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              port: broker
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: controller
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/kafka/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $k.storage.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $k.storage.size }}
+---
+# Kafka loses at most one broker to a voluntary disruption, so the quorum and min.insync.replicas hold
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "bp.selectorLabels" $ctx | nindent 6 }}
+---
+# Creates the topics of architecture/data-model-and-flow.md (if missing), each with its dead-letter
+# topic, after every install and upgrade.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  labels:
+    {{- include "bp.labels" (dict "root" . "name" "kafka-topics") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "bp.labels" (dict "root" . "name" "kafka-topics") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      # No service links: names resolve through DNS, and links set variables such as KAFKA_PORT
+      # that the images read as their own settings
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kafka-topics
+          image: {{ $k.image }}
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              # Dead letters keep the partition number of the failed record, so they need as many
+              for topic in {{ join " " $k.topics.names }}; do
+                for name in "$topic" "$topic.DLT"; do
+                  kafka-topics --bootstrap-server "$BOOTSTRAP_SERVERS" --create --if-not-exists \
+                    --topic "$name" --partitions {{ $k.topics.partitions }} \
+                    --replication-factor {{ $rf }} \
+                    --config min.insync.replicas={{ $minIsr }} \
+                    --config retention.ms={{ $k.topics.retentionMs | int64 }}
+                done
+              done
+          env:
+            - name: BOOTSTRAP_SERVERS
+              value: {{ include "bp.kafkaBootstrap" . | quote }}
+            - name: KAFKA_HEAP_OPTS
+              value: -Xmx256m
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

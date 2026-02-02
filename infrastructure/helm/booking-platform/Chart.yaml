@@ -1,0 +1,16 @@
+apiVersion: v2
+name: booking-platform
+description: >-
+  The booking and payment platform on Kubernetes: the API gateway and the five services, and, for
+  environments without managed ones, PostgreSQL, Kafka (KRaft), the Schema Registry and Redis.
+type: application
+version: 1.0.0
+# The image tag when global.image.tag is empty; the pipeline sets the tag to the Git commit
+appVersion: "1.0.0-SNAPSHOT"
+# lifecycle.preStop.sleep: the images are distroless, so a preStop hook cannot run a shell
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system
+keywords:
+  - booking
+  - payments
+  - saga

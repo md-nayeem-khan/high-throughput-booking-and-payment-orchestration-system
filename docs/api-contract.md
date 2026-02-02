@@ -181,7 +181,7 @@ When the inventory circuit is open or its pool is full, `POST /api/v1/bookings` 
 | `/actuator/health/readiness` | can serve: out of rotation while starting or shutting down | `readinessState`, `db`; Notification and Orchestration also `kafka` |
 | `/actuator/health/dependencies` | every dependency by name, for dashboards and alerts | `db`, `redis`, `kafka`, `paymentGateway` (Payment only: DOWN when its circuit is open or the provider does not answer) |
 
-Redis and the payment gateway are not in readiness on purpose: the services run without them (cache misses; fast `503`s), so their outage must not remove every pod. Shutdown is graceful: readiness turns `REFUSING_TRAFFIC`, requests in flight finish (up to 30 s), then the pod stops (`preStop` sleep 10 s, `terminationGracePeriodSeconds` 60). Manifests: `infrastructure/k8s/services.yaml`.
+Redis and the payment gateway are not in readiness on purpose: the services run without them (cache misses; fast `503`s), so their outage must not remove every pod. Shutdown is graceful: readiness turns `REFUSING_TRAFFIC`, requests in flight finish (up to 30 s), then the pod stops (`preStop` sleep 10 s, `terminationGracePeriodSeconds` 60). Manifests: the Helm chart [infrastructure/helm/booking-platform](../infrastructure/helm/booking-platform).
 
 Fallbacks: stale availability when the database is down (`X-Cache: stale`, `Warning: 110`); `202 QUEUED` bookings when Inventory is down; `206` for a booking whose item cannot be shown.
 

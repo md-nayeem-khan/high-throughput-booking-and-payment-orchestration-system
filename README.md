@@ -53,7 +53,7 @@ This system addresses the hard problems of high-scale booking platforms (travel,
 **Data**: PostgreSQL 15 (Patroni; sync standby on money paths) + PgBouncer, Redis 7.2 (caches/rate limits — never source of truth)
 **Messaging**: Kafka 3.6 in KRaft mode, Avro + Schema Registry (BACKWARD compatibility), transactional outbox with `SKIP LOCKED` relay
 **Observability**: Prometheus + Grafana, OpenTelemetry/Jaeger (trace context through Kafka headers), ELK
-**Platform**: Docker Compose (local), Kubernetes-ready (probes, resource limits, HPA + lag-based scaling)
+**Platform**: Docker Compose (local), Kubernetes with a Helm chart per environment (probes, resource limits, HPA, PodDisruptionBudgets, NetworkPolicies)
 
 ---
 
@@ -141,6 +141,14 @@ SPRING_PROFILES_ACTIVE=cluster,dev-token,stub-inventory java -jar services/booki
 | Redis 7.2 | 3 masters with 1 replica each; AOF every second plus RDB snapshots; 128 MB per node with `allkeys-lru` | 17001–17006 |
 
 The [topics](architecture/data-model-and-flow.md#kafka-topics-and-event-schemas) and their `.DLT` topics are created with 12 partitions, replication factor 3, `min.insync.replicas` 2 and 7-day retention. Automatic topic creation is off. All brokers and Redis nodes share one machine, so this shows failover behaviour, not capacity or real fault isolation.
+
+**Kubernetes.** The Helm chart [infrastructure/helm/booking-platform](infrastructure/helm/booking-platform) deploys the gateway, the five services and (unless managed ones are used) PostgreSQL, Kafka, the Schema Registry and Redis, with value files for dev, staging and prod. It sets probes, resource requests and limits, zero-downtime rolling updates, HPAs, PodDisruptionBudgets, default-deny NetworkPolicies and an Ingress. Its [README](infrastructure/helm/booking-platform/README.md) has the install commands.
+
+```bash
+helm upgrade --install booking-platform infrastructure/helm/booking-platform -n booking-platform --create-namespace \
+  -f infrastructure/helm/booking-platform/values-dev.yaml --set-file auth.devToken.publicKey=target/dev-idp/public.pem \
+  --set global.image.tag=$(git rev-parse --short HEAD) --wait --timeout 15m
+```
 
 **API gateway.** It serves the API on port 8000, and health and metrics on management port 8010. It validates tokens against an external identity provider, so it needs to know one to start; the repo does not include one yet ([#24](https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/issues/24)).
 

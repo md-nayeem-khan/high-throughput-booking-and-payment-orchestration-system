@@ -21,7 +21,7 @@ kubectl apply -f infrastructure/chaos/experiments/
 ```
 
 The experiments assume the platform runs in the `booking-platform` namespace with the labels of
-[infrastructure/k8s/services.yaml](../k8s/services.yaml) (`app.kubernetes.io/part-of: booking-platform`),
+the [Helm chart](../helm/booking-platform) (`app.kubernetes.io/part-of: booking-platform`),
 and that Kafka and PostgreSQL pods carry `app.kubernetes.io/name: kafka` and `postgresql`. Change the
 selectors if yours differ. Run an experiment once by hand to see it work:
 
