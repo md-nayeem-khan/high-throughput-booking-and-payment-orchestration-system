@@ -29,6 +29,12 @@ serviceDefaults:
     minReplicas: 2
     maxReplicas: 4
 
+# Blue-green with Argo Rollouts: smoke test before the switch, error rate after it
+rollouts:
+  enabled: true
+  analysis:
+    prometheusAddress: http://prometheus.monitoring:9090
+
 ingress:
   host: api.staging.booking.example.com
   tlsSecretName: api-staging-tls

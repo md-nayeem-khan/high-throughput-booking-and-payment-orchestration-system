@@ -142,7 +142,7 @@ SPRING_PROFILES_ACTIVE=cluster,dev-token,stub-inventory java -jar services/booki
 
 The [topics](architecture/data-model-and-flow.md#kafka-topics-and-event-schemas) and their `.DLT` topics are created with 12 partitions, replication factor 3, `min.insync.replicas` 2 and 7-day retention. Automatic topic creation is off. All brokers and Redis nodes share one machine, so this shows failover behaviour, not capacity or real fault isolation.
 
-**Kubernetes.** The Helm chart [infrastructure/helm/booking-platform](infrastructure/helm/booking-platform) deploys the gateway, the five services and (unless managed ones are used) PostgreSQL, Kafka, the Schema Registry and Redis, with value files for dev, staging and prod. It sets probes, resource requests and limits, zero-downtime rolling updates, HPAs, PodDisruptionBudgets, default-deny NetworkPolicies and an Ingress. Its [README](infrastructure/helm/booking-platform/README.md) has the install commands.
+**Kubernetes.** The Helm chart [infrastructure/helm/booking-platform](infrastructure/helm/booking-platform) deploys the gateway, the five services and (unless managed ones are used) PostgreSQL, Kafka, the Schema Registry and Redis, with value files for dev, staging and prod. It sets probes, resource requests and limits, zero-downtime rolling updates, HPAs, PodDisruptionBudgets, default-deny NetworkPolicies and an Ingress. Its [README](infrastructure/helm/booking-platform/README.md) has the install commands. Staging and production are released blue-green by the pipeline ([docs/deployment.md](docs/deployment.md)).
 
 ```bash
 helm upgrade --install booking-platform infrastructure/helm/booking-platform -n booking-platform --create-namespace \
@@ -215,6 +215,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
 | [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts, tracing, structured logs and the ELK stack |
+| [Deployment](docs/deployment.md) | The CI/CD pipeline, blue-green releases with Argo Rollouts, rollback, and what the environments need |
 | [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
 | [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
 | [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |

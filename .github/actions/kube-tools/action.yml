@@ -1,0 +1,38 @@
+name: Kubernetes tools
+description: kubectl, Helm and the Argo Rollouts kubectl plugin, connected to the environment's cluster
+inputs:
+  helm-version:
+    description: Helm version
+    required: true
+  argo-rollouts-version:
+    description: Version of the Argo Rollouts kubectl plugin
+    required: true
+  kubeconfig:
+    description: The kubeconfig of the environment's deployer (a secret of the environment)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: azure/setup-kubectl@v4
+    - uses: azure/setup-helm@v4
+      with:
+        version: ${{ inputs.helm-version }}
+    - name: Argo Rollouts plugin
+      shell: bash
+      run: |
+        curl -sSLo /usr/local/bin/kubectl-argo-rollouts \
+          "https://github.com/argoproj/argo-rollouts/releases/download/${{ inputs.argo-rollouts-version }}/kubectl-argo-rollouts-linux-amd64"
+        chmod +x /usr/local/bin/kubectl-argo-rollouts
+    - name: Cluster credentials
+      shell: bash
+      env:
+        KUBECONFIG_CONTENT: ${{ inputs.kubeconfig }}
+      run: |
+        if [ -z "$KUBECONFIG_CONTENT" ]; then
+          echo "::error::The environment has no KUBECONFIG secret"
+          exit 1
+        fi
+        mkdir -p ~/.kube
+        printf '%s' "$KUBECONFIG_CONTENT" > ~/.kube/config
+        chmod 600 ~/.kube/config
+        kubectl version

@@ -1,0 +1,267 @@
+# Build, test and deliver. On a pull request: build and test, static analysis, contract tests and the
+# chart checks. On main, after those: images to GHCR, blue-green deployment to staging with smoke and
+# load tests, then, after a manual approval, the same to production. docs/deployment.md has the
+# details, the secrets it needs and how to roll back.
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # One run per branch; on main a deployment is never cancelled halfway
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -B -ntp
+  JAVA_VERSION: "17"
+  REGISTRY: ghcr.io
+  # Lower case: image names must be
+  IMAGE_PREFIX: ghcr.io/md-nayeem-khan/booking-platform
+  HELM_VERSION: v3.16.4
+  KUBECONFORM_VERSION: v0.6.7
+  ARGO_ROLLOUTS_VERSION: v1.7.2
+  CHART: infrastructure/helm/booking-platform
+
+jobs:
+  # (1) Build and test: unit and integration tests (Testcontainers), formatting and the coverage gate
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Read by the SonarQube step's condition, which cannot see secrets directly
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # SonarQube blames new code against history
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Verify
+        # SpotBugs runs in the static-analysis job
+        run: ./mvnw verify -Dspotbugs.skip=true
+      - name: SonarQube
+        # Only where a server is configured: SONAR_TOKEN (secret) and SONAR_HOST_URL (variable)
+        if: ${{ env.SONAR_TOKEN != '' }}
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+        run: >-
+          ./mvnw org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar
+          -Dsonar.host.url="$SONAR_HOST_URL"
+          -Dsonar.organization="${{ vars.SONAR_ORGANIZATION }}"
+          -Dsonar.projectKey="${{ vars.SONAR_PROJECT_KEY || 'booking-platform' }}"
+          -Dsonar.qualitygate.wait=true
+      - name: Test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            services/*/target/surefire-reports/
+            services/*/target/failsafe-reports/
+            services/*/target/site/jacoco/
+          retention-days: 14
+
+  # (2) Static analysis: SpotBugs with FindSecBugs (security bugs), and formatting
+  static-analysis:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: SpotBugs, FindSecBugs and Spotless
+        run: ./mvnw verify -DskipTests -Djacoco.skip=true
+      - name: Findings
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotbugs
+          path: services/*/target/spotbugsXml.xml
+
+  # (3) Contract tests: producers against their contracts, consumers against the generated stubs.
+  # They also run in "Build and test"; here they fail fast and are reported on their own.
+  contract-tests:
+    name: Contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Contracts
+        # verify, not test: the consumers need the producers' stubs jars, made at package
+        run: >-
+          ./mvnw verify -DskipITs -Djacoco.skip=true -Dspotbugs.skip=true -Dspotless.check.skip=true
+          -Dsurefire.failIfNoSpecifiedTests=false
+          -Dtest='com.booking.orchestration.*.web.BookingTest,com.booking.orchestration.*.web.InventoryTest,com.booking.orchestration.*.web.PaymentTest,*ContractTest,ContractClientsTest'
+
+  # The chart renders, for every environment, into valid Kubernetes objects
+  chart:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Lint and validate
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
+          echo "-----BEGIN PUBLIC KEY-----" > /tmp/dev.pem
+          for env in dev staging prod; do
+            helm lint "$CHART" -f "$CHART/values-$env.yaml" --set-file auth.devToken.publicKey=/tmp/dev.pem
+            helm template booking-platform "$CHART" -n booking-platform -f "$CHART/values-$env.yaml" \
+              --set-file auth.devToken.publicKey=/tmp/dev.pem --kube-version 1.30.0 \
+            | ./kubeconform -strict -summary -kubernetes-version 1.30.0 \
+                -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          done
+
+  # (4) Images: one per service, tagged with the commit
+  images:
+    name: Image ${{ matrix.service }}
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: [build-and-test, static-analysis, contract-tests, chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - booking-service
+          - inventory-service
+          - payment-service
+          - orchestration-service
+          - notification-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag
+        id: tag
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          build-args: GIT_SHA=${{ steps.tag.outputs.sha }}
+          push: true
+          tags: ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:${{ steps.tag.outputs.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # (5) Staging: blue-green per service. Argo Rollouts starts the new version beside the old one,
+  # smoke-tests it through its preview Service, switches traffic, then watches the error rate.
+  # (6) Smoke tests through the public address, with rollback on failure.
+  deploy-staging:
+    name: Deploy to staging
+    needs: [images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kube-tools
+        with:
+          helm-version: ${{ env.HELM_VERSION }}
+          argo-rollouts-version: ${{ env.ARGO_ROLLOUTS_VERSION }}
+          kubeconfig: ${{ secrets.KUBECONFIG }}
+      - name: Deploy
+        run: sh scripts/deploy.sh staging "${GITHUB_SHA::7}"
+      - name: Smoke tests
+        env:
+          SMOKE_TOKEN: ${{ secrets.SMOKE_TOKEN }}
+        run: sh scripts/smoke-test.sh "${{ vars.STAGING_URL }}" || { sh scripts/deploy.sh --rollback staging; exit 1; }
+
+  # Load test in staging: the normal-load simulation at a fraction of production's users (the
+  # LOAD_TEST_SCALE variable, default 0.1). Fails on the SLOs: P99 of booking creation < 300 ms and
+  # more than 99 % of requests successful.
+  load-test-staging:
+    name: Load test (staging)
+    needs: [deploy-staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kube-tools
+        with:
+          helm-version: ${{ env.HELM_VERSION }}
+          argo-rollouts-version: ${{ env.ARGO_ROLLOUTS_VERSION }}
+          kubeconfig: ${{ secrets.KUBECONFIG }}
+      - name: Seed the load-test item
+        run: NAMESPACE=booking-platform sh load-tests/scripts/seed-load-test-data.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Gatling
+        env:
+          LOAD_TEST_TOKEN: ${{ secrets.LOAD_TEST_TOKEN }}
+        run: >-
+          ./mvnw -f load-tests/pom.xml gatling:test
+          -Dgatling.simulationClass=com.booking.orchestration.loadtest.NormalLoadSimulation
+          -DbaseUrl="${{ vars.STAGING_URL }}"
+          -Dscale="${{ vars.LOAD_TEST_SCALE || '0.1' }}"
+          -Dtoken="$LOAD_TEST_TOKEN"
+      - name: Report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gatling-report
+          path: load-tests/target/gatling/
+          retention-days: 30
+
+  # (7) Production: only after staging passed, and only when a required reviewer of the
+  # "production" environment approves (Settings > Environments > production > Required reviewers).
+  deploy-production:
+    name: Deploy to production
+    needs: [load-test-staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kube-tools
+        with:
+          helm-version: ${{ env.HELM_VERSION }}
+          argo-rollouts-version: ${{ env.ARGO_ROLLOUTS_VERSION }}
+          kubeconfig: ${{ secrets.KUBECONFIG }}
+      - name: Deploy
+        run: sh scripts/deploy.sh prod "${GITHUB_SHA::7}"
+      - name: Smoke tests
+        env:
+          SMOKE_TOKEN: ${{ secrets.SMOKE_TOKEN }}
+        run: sh scripts/smoke-test.sh "${{ vars.PRODUCTION_URL }}" || { sh scripts/deploy.sh --rollback prod; exit 1; }

@@ -27,8 +27,8 @@ helm upgrade --install booking-platform infrastructure/helm/booking-platform \
 kubectl -n booking-platform port-forward svc/booking-service 8001:8001
 ```
 
-Staging and production are deployed by the pipeline with their values file and
-`--set global.image.tag=<commit>`. Their credentials are not in the chart (`secrets.create: false`):
+Staging and production are deployed by the pipeline ([scripts/deploy.sh](../../../scripts/deploy.sh))
+with their values file and `--set global.image.tag=<commit>`. Their credentials are not in the chart (`secrets.create: false`):
 the secret `booking-platform` must exist first, with the keys listed in
 [values.yaml](values.yaml) under `secrets`.
 
@@ -59,6 +59,14 @@ ingress controller -> api-gateway -> booking, inventory, payment (webhooks), orc
 booking-service    -> inventory-service
 orchestration      -> booking, inventory, payment
 ```
+
+## Blue-green
+
+With `rollouts.enabled` (staging and production) every service is an Argo Rollouts `Rollout` with a
+`<service>-preview` Service: the new version starts beside the old one, the `smoke-test-<service>`
+AnalysisTemplate checks it (health, metrics and `services.*.smokeTest.checks`), the Service switches to
+it, and the `error-rate` AnalysisTemplate watches its 5xx share in Prometheus. The HPAs then scale the
+Rollouts. How the pipeline drives it, and how to roll back: [docs/deployment.md](../../../docs/deployment.md).
 
 ## Managed infrastructure instead
 

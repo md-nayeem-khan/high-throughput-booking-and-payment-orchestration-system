@@ -1,0 +1,108 @@
+{{- if .Values.rollouts.enabled }}
+{{- $ro := .Values.rollouts }}
+{{- range $name, $_ := .Values.services }}
+{{- $svc := include "bp.serviceValues" (dict "root" $ "name" $name) | fromYaml }}
+{{- if $svc.enabled }}
+{{- $base := printf "http://%s-preview:%v" $name $svc.port }}
+{{- $mgmt := printf "http://%s-preview:%v" $name (default $svc.port $svc.managementPort) }}
+---
+# Before {{ $name }}'s new version gets traffic: it is ready, it serves metrics, and it answers
+# these requests as it must. A failure aborts the rollout; the running version keeps the traffic.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: smoke-test-{{ $name }}
+  labels:
+    {{- include "bp.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  metrics:
+    - name: smoke-test
+      failureLimit: 0
+      provider:
+        job:
+          spec:
+            backoffLimit: 1
+            ttlSecondsAfterFinished: 3600
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: smoke-test
+                  app.kubernetes.io/part-of: booking-platform
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                enableServiceLinks: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 100
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: smoke-test
+                    image: {{ $ro.smokeTest.image }}
+                    command: ["sh", "-c"]
+                    args:
+                      - |
+                        failed=0
+                        check() {
+                          expected="$1" method="$2" url="$3"
+                          shift 3
+                          status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X "$method" "$@" "$url") || status=000
+                          if [ "$status" = "$expected" ]; then
+                            echo "ok    $method $url -> $status"
+                          else
+                            echo "FAIL  $method $url -> $status, expected $expected"
+                            failed=1
+                          fi
+                        }
+                        check 200 GET {{ $mgmt }}/actuator/health/readiness
+                        check 200 GET {{ $mgmt }}/actuator/health/liveness
+                        check 200 GET {{ $mgmt }}/actuator/prometheus
+                        {{- range ($svc.smokeTest).checks }}
+                        check {{ .status }} {{ .method }} {{ printf "%s%s" $base .path | squote }}
+                        {{- range .headers }} -H {{ . | squote }}{{ end }}
+                        {{- with .body }} -H 'Content-Type: application/json' --data {{ . | squote }}{{ end }}
+                        {{- end }}
+                        exit $failed
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests:
+                        cpu: 10m
+                        memory: 16Mi
+                      limits:
+                        memory: 64Mi
+{{- end }}
+{{- end }}
+{{- if $ro.analysis.prometheusAddress }}
+---
+# After the switch: the share of 5xx responses of the service. Above the limit twice, the rollout is
+# aborted and the active Service goes back to the previous version (still running for
+# scaleDownDelaySeconds). No traffic at all passes: there is nothing to judge.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: error-rate
+  labels:
+    {{- include "bp.labels" (dict "root" . "name" "booking-platform") | nindent 4 }}
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: error-rate
+      interval: {{ $ro.analysis.interval }}
+      count: {{ $ro.analysis.count }}
+      failureLimit: 1
+      successCondition: {{ printf "len(result) == 0 || isNaN(result[0]) || result[0] <= %v" $ro.analysis.maxErrorRate | quote }}
+      provider:
+        prometheus:
+          address: {{ $ro.analysis.prometheusAddress }}
+          query: |
+            sum(rate(http_server_requests_seconds_count{application="{{ "{{args.service}}" }}", status=~"5.."}[2m]))
+            /
+            sum(rate(http_server_requests_seconds_count{application="{{ "{{args.service}}" }}"}[2m]))
+{{- end }}
+{{- end }}

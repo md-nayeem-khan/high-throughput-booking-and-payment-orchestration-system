@@ -37,7 +37,7 @@ infrastructure/chaos/verify-recovery.sh
 
 ## Verify
 
-`verify-recovery.sh` waits until every deployment is available again, no saga is left in progress, and the outbox is
+`verify-recovery.sh` waits until every deployment (or blue-green Rollout) is available again, no saga is left in progress, and the outbox is
 drained, then creates and cancels a booking as a smoke test. It exits non-zero if the platform does not
 recover within `TIMEOUT` seconds (default 300). To run it after each experiment automatically, use the
 `Workflow` in [workflows/pod-kill-and-verify.yaml](workflows/pod-kill-and-verify.yaml).

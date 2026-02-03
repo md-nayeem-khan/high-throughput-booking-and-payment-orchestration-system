@@ -119,6 +119,11 @@ services:
     # Pods that may open a connection to this service (NetworkPolicy); the ingress controller is
     # added for the gateway
     allowFrom: []
+    # Blue-green: requests the new version must answer like this before it gets traffic (besides
+    # its health and metrics endpoints)
+    smokeTest:
+      checks:
+        - {method: GET, path: /api/v1/bookings, status: 401} # the security chain is on
     env: {}
     secretEnv: {}
 
@@ -128,6 +133,9 @@ services:
     database: booking
     uses: [postgresql, kafka, redis]
     allowFrom: [api-gateway, orchestration-service]
+    smokeTest:
+      checks:
+        - {method: GET, path: /api/v1/bookings, status: 401}
     env: {}
     secretEnv: {}
 
@@ -137,6 +145,9 @@ services:
     database: inventory
     uses: [postgresql, kafka, redis]
     allowFrom: [api-gateway, booking-service, orchestration-service]
+    smokeTest:
+      checks:
+        - {method: GET, path: /api/v1/inventory/smoke-test-item, status: 401}
     env: {}
     secretEnv: {}
 
@@ -146,6 +157,10 @@ services:
     database: payment
     uses: [postgresql, kafka, redis]
     allowFrom: [api-gateway, orchestration-service]
+    smokeTest:
+      checks:
+        # A forged webhook is refused
+        - {method: POST, path: /api/v1/payments/webhooks/gateway, status: 401, headers: ["Gateway-Signature: t=0,v1=0"], body: "{}"}
     env:
       # simulated: the built-in mock; http: a provider at PAYMENT_GATEWAY_BASE_URL
       PAYMENT_GATEWAY_MODE: simulated
@@ -159,6 +174,9 @@ services:
     database: saga
     uses: [postgresql, kafka]
     allowFrom: [api-gateway]
+    smokeTest:
+      checks:
+        - {method: GET, path: /api/v1/sagas/00000000-0000-0000-0000-000000000000, status: 404}
     env: {}
     secretEnv: {}
 
@@ -168,6 +186,9 @@ services:
     database: notification
     uses: [postgresql, kafka]
     allowFrom: []
+    smokeTest:
+      checks:
+        - {method: GET, path: /api/v1/notifications, status: 400}
     env:
       # log: only logs; sendgrid / twilio: set NOTIFICATION_SENDGRID_FROM, NOTIFICATION_TWILIO_*
       NOTIFICATION_EMAIL_PROVIDER: log
@@ -175,6 +196,30 @@ services:
     secretEnv:
       NOTIFICATION_SENDGRID_API_KEY: sendgrid-api-key
       NOTIFICATION_TWILIO_AUTH_TOKEN: twilio-auth-token
+
+# ---------------------------------------------------------------------------------------------------
+# Blue-green deployment with Argo Rollouts (the controller must run in the cluster). Off: plain
+# Deployments with rolling updates. On: each service is a Rollout. A new version starts beside the
+# running one behind <service>-preview; the smoke-test analysis checks it there; then the service's
+# Service switches to it, and the error-rate analysis watches it. A failed analysis aborts: traffic
+# stays on, or goes back to, the old version, which is kept running for scaleDownDelaySeconds.
+rollouts:
+  enabled: false
+  # false: a person promotes (kubectl argo rollouts promote <service>) after the smoke test
+  autoPromotionEnabled: true
+  # Must outlast the error-rate analysis, or there is nothing to switch back to
+  scaleDownDelaySeconds: 600
+  # Replicas of the new version before the switch; empty: as many as the active one
+  previewReplicaCount: null
+  smokeTest:
+    image: curlimages/curl:8.6.0
+  # Error rate of the new version after the switch, from Prometheus. Empty address: no analysis.
+  analysis:
+    prometheusAddress: ""
+    # Share of 5xx responses that fails the release
+    maxErrorRate: "0.01"
+    interval: 1m
+    count: 5
 
 # ---------------------------------------------------------------------------------------------------
 # Edge

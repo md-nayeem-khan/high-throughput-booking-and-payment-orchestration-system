@@ -31,7 +31,8 @@ spec:
       task:
         container:
           name: verify
-          image: bitnami/kubectl:1.29
+          # kubectl and curl (the script reads metrics through a port-forward)
+          image: alpine/k8s:1.30.6
           command: ["sh", "/scripts/verify-recovery.sh"]
           env:
             - {name: NAMESPACE, value: booking-platform}

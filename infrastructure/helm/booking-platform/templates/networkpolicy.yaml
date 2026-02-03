@@ -55,6 +55,18 @@ spec:
             {{- toYaml $np.monitoringNamespaceSelector | nindent 12 }}
       ports:
         - port: {{ ternary "management" "http" (hasKey $svc "managementPort") }}
+    {{- if $.Values.rollouts.enabled }}
+    # The blue-green smoke test, against the new version
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: smoke-test
+      ports:
+        - port: http
+        {{- if $svc.managementPort }}
+        - port: management
+        {{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- range $store, $port := dict "postgresql" 5432 "kafka" 9092 "redis" 6379 "schema-registry" 8081 }}

@@ -21,6 +21,29 @@ spec:
     - name: http
       port: {{ $svc.port }}
       targetPort: http
+{{- if $.Values.rollouts.enabled }}
+---
+# Blue-green: the new version, before it gets the traffic (the smoke test calls it here). Argo
+# Rollouts adds the version's pod-template hash to both Services' selectors.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-preview
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "bp.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+    {{- if $svc.managementPort }}
+    - name: management
+      port: {{ $svc.managementPort }}
+      targetPort: management
+    {{- end }}
+{{- end }}
 ---
 # The identity of the service's pods (and, in the mesh, of its mTLS certificate)
 apiVersion: v1

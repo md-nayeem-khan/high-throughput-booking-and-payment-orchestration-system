@@ -3,9 +3,17 @@
 {{- if $svc.enabled }}
 {{- $ctx := dict "root" $ "name" $name }}
 {{- $probePort := ternary "management" "http" (hasKey $svc "managementPort") }}
+{{- $ro := $.Values.rollouts }}
 ---
+{{- if $ro.enabled }}
+# Blue-green (Argo Rollouts): the new version starts beside the running one, behind
+# {{ $name }}-preview, and gets the traffic once its smoke test passed
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
+{{- end }}
 metadata:
   name: {{ $name }}
   labels:
@@ -19,9 +27,31 @@ spec:
     matchLabels:
       {{- include "bp.selectorLabels" $ctx | nindent 6 }}
   strategy:
+    {{- if $ro.enabled }}
+    blueGreen:
+      activeService: {{ $name }}
+      previewService: {{ $name }}-preview
+      autoPromotionEnabled: {{ $ro.autoPromotionEnabled }}
+      scaleDownDelaySeconds: {{ $ro.scaleDownDelaySeconds }}
+      {{- with $ro.previewReplicaCount }}
+      previewReplicaCount: {{ . }}
+      {{- end }}
+      prePromotionAnalysis:
+        templates:
+          - templateName: smoke-test-{{ $name }}
+      {{- if $ro.analysis.prometheusAddress }}
+      postPromotionAnalysis:
+        templates:
+          - templateName: error-rate
+        args:
+          - name: service
+            value: {{ $name }}
+      {{- end }}
+    {{- else }}
     type: RollingUpdate
     rollingUpdate:
       {{- toYaml $svc.rollingUpdate | nindent 6 }}
+    {{- end }}
   template:
     metadata:
       labels:

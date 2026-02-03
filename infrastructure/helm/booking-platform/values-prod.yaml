@@ -59,6 +59,16 @@ services:
       NOTIFICATION_EMAIL_PROVIDER: sendgrid
       NOTIFICATION_SMS_PROVIDER: twilio
 
+# Blue-green with Argo Rollouts: smoke test before the switch, error rate after it
+rollouts:
+  enabled: true
+  # The old version stays up past the 10-minute analysis, for an instant switch back
+  scaleDownDelaySeconds: 900
+  analysis:
+    prometheusAddress: http://prometheus.monitoring:9090
+    # Ten minutes of production traffic decide
+    count: 10
+
 ingress:
   host: api.booking.example.com
   tlsSecretName: api-tls
