@@ -7,8 +7,8 @@ import org.springframework.boot.autoconfigure.security.oauth2.resource.reactive.
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity.CorsSpec;
 import org.springframework.security.config.web.server.ServerHttpSecurity.CsrfSpec;
@@ -21,19 +21,27 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
+import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import com.booking.orchestration.apigateway.error.ApiErrorWriter;
 import com.booking.orchestration.apigateway.error.ErrorCode;
+import com.booking.orchestration.apigateway.filter.AuthRequests;
 import com.booking.orchestration.apigateway.filter.WebhookRequests;
 
 import io.netty.channel.ChannelOption;
 import reactor.netty.http.client.HttpClient;
 
-/** Stateless bearer-token security. */
+/**
+ * Stateless bearer-token security. Roles come from the token's `roles` claim. The gateway refuses
+ * what no role in a token could do here; the services check each request in full.
+ */
 @Configuration
 class SecurityConfig {
 
@@ -58,6 +66,10 @@ class SecurityConfig {
                   : "A bearer token is required.");
         };
 
+    ServerAccessDeniedHandler forbidden =
+        (exchange, e) ->
+            errors.write(exchange, ErrorCode.FORBIDDEN, "Your role does not allow this.");
+
     return http.csrf(CsrfSpec::disable) // no cookies, so nothing to forge
         .cors(CorsSpec::disable) // handled earlier, by CorsConfig
         .httpBasic(HttpBasicSpec::disable)
@@ -71,13 +83,34 @@ class SecurityConfig {
                     .permitAll()
                     .matchers(WebhookRequests.MATCHER) // the payment service verifies their HMAC
                     .permitAll()
+                    .matchers(AuthRequests.MATCHER) // sign-in, before there is a token
+                    .permitAll()
+                    .pathMatchers("/api/v1/admin/**")
+                    .hasRole("ADMIN")
+                    .pathMatchers(HttpMethod.POST, "/api/v1/bookings/*/refund")
+                    .hasAnyRole("SUPPORT", "ADMIN")
                     .anyExchange()
                     .authenticated())
-        .exceptionHandling(handling -> handling.authenticationEntryPoint(unauthenticated))
+        .exceptionHandling(
+            handling ->
+                handling.authenticationEntryPoint(unauthenticated).accessDeniedHandler(forbidden))
         .oauth2ResourceServer(
             server ->
-                server.authenticationEntryPoint(unauthenticated).jwt(Customizer.withDefaults()))
+                server
+                    .authenticationEntryPoint(unauthenticated)
+                    .accessDeniedHandler(forbidden)
+                    .jwt(jwt -> jwt.jwtAuthenticationConverter(rolesConverter())))
         .build();
+  }
+
+  /** `"roles": ["ADMIN"]` in a token grants the role ADMIN. */
+  private static ReactiveJwtAuthenticationConverterAdapter rolesConverter() {
+    var roles = new JwtGrantedAuthoritiesConverter();
+    roles.setAuthoritiesClaimName("roles");
+    roles.setAuthorityPrefix("ROLE_");
+    var converter = new JwtAuthenticationConverter();
+    converter.setJwtGrantedAuthoritiesConverter(roles);
+    return new ReactiveJwtAuthenticationConverterAdapter(converter);
   }
 
   /** The subject is the user id, for the services and for the per-user rate limit. */

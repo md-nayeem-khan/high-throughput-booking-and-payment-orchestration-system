@@ -12,6 +12,7 @@ public enum ErrorCode {
   VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Invalid request"),
   IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "Idempotency key required"),
   UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Authentication required"),
+  FORBIDDEN(HttpStatus.FORBIDDEN, "Not allowed"),
   NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
   SOLD_OUT(HttpStatus.CONFLICT, "Insufficient inventory"),
   INVALID_STATE(HttpStatus.CONFLICT, "Invalid booking state"),

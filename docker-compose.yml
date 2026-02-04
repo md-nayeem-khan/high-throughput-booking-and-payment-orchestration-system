@@ -18,12 +18,12 @@ x-service: &service
     REDIS_PORT: 6379
     OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
     # Local development: the services accept the tokens of infrastructure/dev/dev-token.sh.
-    # With a real identity provider, set SPRING_PROFILES_ACTIVE to empty and JWT_ISSUER and
-    # JWT_JWK_SET_URI in .env.
+    # For the Keycloak below ("--profile auth"), add --env-file infrastructure/keycloak/keycloak.env.
     SPRING_PROFILES_ACTIVE: ${APP_PROFILES-dev-token}
     JWT_PUBLIC_KEY_LOCATION: file:/dev-idp/public.pem
     JWT_ISSUER: ${JWT_ISSUER:-https://idp.local}
     JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://localhost/.well-known/jwks.json}
+    JWT_AUDIENCE: ${JWT_AUDIENCE:-}
     BOOKING_SERVICE_URI: http://booking-service:8001
     INVENTORY_SERVICE_URI: http://inventory-service:8002
     PAYMENT_SERVICE_URI: http://payment-service:8003
@@ -39,6 +39,31 @@ x-service: &service
         memory: 384M
 
 services:
+  # OAuth2/OIDC identity provider, with "--profile auth": realm "booking" with the roles USER,
+  # PARTNER, SUPPORT and ADMIN, 15-minute access tokens and rotating refresh tokens. Development
+  # mode (HTTP, in-memory H2): the realm is imported again at each start.
+  keycloak:
+    profiles: ["auth"]
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      # One issuer for every caller: the browser and the containers alike
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-18080}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-18080}:8080"
+    volumes:
+      - ./infrastructure/keycloak/booking-realm.json:/opt/keycloak/data/import/booking-realm.json:ro
+    healthcheck:
+      # No curl in the image: ask the management port by hand
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
   postgres:
     image: postgres:15-alpine
     command: postgres -c max_connections=200
@@ -431,6 +456,12 @@ services:
     environment:
       <<: *service-env
       MANAGEMENT_PORT: 8010
+      # Sign-in at /api/v1/auth: off unless set (see infrastructure/keycloak/keycloak.env)
+      AUTH_TOKEN_URI: ${AUTH_TOKEN_URI:-}
+      AUTH_REVOCATION_URI: ${AUTH_REVOCATION_URI:-}
+      AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:-}
+      AUTH_CLIENT_SECRET: ${AUTH_CLIENT_SECRET:-}
+      AUTH_PASSWORD_GRANT_ENABLED: ${AUTH_PASSWORD_GRANT_ENABLED:-false}
     ports:
       - "127.0.0.1:8000:8000"
       - "127.0.0.1:8010:8010"

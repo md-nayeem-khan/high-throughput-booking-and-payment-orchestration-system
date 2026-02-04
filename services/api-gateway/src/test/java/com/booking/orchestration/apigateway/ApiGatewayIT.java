@@ -1,17 +1,22 @@
 package com.booking.orchestration.apigateway;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.moreThanOrExactly;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.serviceUnavailable;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
@@ -20,6 +25,7 @@ import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -30,6 +36,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -57,7 +64,12 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
       "gateway.cors.allowed-origins=https://app.test",
       "gateway.rate-limits.user.capacity=3",
       "gateway.rate-limits.ip.capacity=5",
-      "gateway.rate-limits.webhook.capacity=2"
+      "gateway.rate-limits.webhook.capacity=2",
+      "gateway.rate-limits.auth.capacity=3",
+      "gateway.rate-limits.partner.capacity=6",
+      "gateway.auth.client-id=booking-gateway",
+      "gateway.auth.client-secret=gateway-secret",
+      "gateway.auth.password-grant-enabled=true"
     })
 @AutoConfigureObservability(tracing = false)
 @Testcontainers
@@ -65,6 +77,10 @@ class ApiGatewayIT {
 
   private static final String BOOKINGS = "/api/v1/bookings";
   private static final String WEBHOOKS = "/api/v1/payment-webhooks";
+  private static final String TOKENS =
+      "{\"access_token\":\"access-1\",\"token_type\":\"Bearer\",\"expires_in\":900,"
+          + "\"refresh_token\":\"refresh-1\",\"refresh_expires_in\":1800,"
+          + "\"id_token\":\"id-1\",\"session_state\":\"s\",\"scope\":\"openid\"}";
 
   @Container
   @ServiceConnection(name = "redis")
@@ -82,6 +98,23 @@ class ApiGatewayIT {
 
   private final String user = UUID.randomUUID().toString();
   private final String ip = randomIp();
+
+  private static volatile boolean routing;
+
+  @BeforeEach
+  void allowForAColdStart() {
+    // The first test pays for starting everything (Redis connections, the clients), which can take
+    // longer than the default 5 s on a loaded machine
+    http = http.mutate().responseTimeout(Duration.ofSeconds(30)).build();
+    if (!routing) {
+      // Until its first health check passes, the load balancer knows no instance of a service
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofMillis(250))
+          .untilAsserted(() -> getAsAnyone(BOOKINGS));
+      routing = true;
+    }
+  }
 
   @BeforeAll
   static void startStubs() {
@@ -104,6 +137,8 @@ class ApiGatewayIT {
   static void properties(DynamicPropertyRegistry registry) {
     registry.add("JWT_JWK_SET_URI", IDP::jwksUri);
     registry.add("JWT_ISSUER", () -> TestIdentityProvider.ISSUER);
+    registry.add("gateway.auth.token-uri", () -> IDP.server().baseUrl() + "/token");
+    registry.add("gateway.auth.revocation-uri", () -> IDP.server().baseUrl() + "/revoke");
     var instances = "spring.cloud.discovery.client.simple.instances.";
     registry.add(instances + "booking-service[0].uri", BOOKING::baseUrl);
     registry.add(instances + "payment-service[0].uri", PAYMENT::baseUrl);
@@ -196,6 +231,25 @@ class ApiGatewayIT {
         .expectHeader()
         .valueEquals("RateLimit-Remaining", "0");
     sendGet(BOOKINGS, IDP.tokenFor("other-" + user)).expectStatus().isOk();
+  }
+
+  @Test
+  void givesPartnersALimitOfTheirOwn() {
+    // More than a user may send, each from an address of its own
+    var partner = IDP.tokenFor(user, "PARTNER");
+    for (int i = 0; i < 6; i++) {
+      getFromAnywhere(partner).expectStatus().isOk();
+    }
+
+    expectProblem(getFromAnywhere(partner), HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED");
+  }
+
+  private ResponseSpec getFromAnywhere(String token) {
+    return http.get()
+        .uri(BOOKINGS)
+        .header("X-Forwarded-For", randomIp())
+        .headers(h -> h.setBearerAuth(token))
+        .exchange();
   }
 
   @Test
@@ -303,20 +357,178 @@ class ApiGatewayIT {
   }
 
   @Test
-  void routesInventoryAdministration() {
-    sendPost("/api/v1/admin/inventory/" + user + "/capacity", IDP.tokenFor(user), "key-1")
-        .expectStatus()
-        .isOk(); // the service checks the role
+  void letsOnlyAdministratorsManageInventory() {
+    var path = "/api/v1/admin/inventory/" + user + "/capacity";
+
+    expectProblem(
+        sendPost(path, IDP.tokenFor(user, "USER", "SUPPORT"), "key-1"),
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN");
+    Stream.of(INVENTORY_A, INVENTORY_B)
+        .forEach(service -> service.verify(0, postRequestedFor(urlEqualTo(path))));
+    sendPost(path, IDP.tokenFor(user, "ADMIN"), "key-1").expectStatus().isOk();
+  }
+
+  @Test
+  void letsOnlySupportAndAdministratorsRefund() {
+    var path = BOOKINGS + "/" + user + "/refund";
+
+    expectProblem(
+        sendPost(path, IDP.tokenFor(user, "USER", "PARTNER"), "key-1"),
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN");
+    BOOKING.verify(0, postRequestedFor(urlEqualTo(path)));
+    sendPost(path, IDP.tokenFor(user, "SUPPORT"), "key-1").expectStatus().isOk();
+  }
+
+  @Test
+  void exposesSagasToAdministratorsOnly() {
+    var saga = "/api/v1/admin/sagas/" + UUID.randomUUID();
+
+    expectProblem(sendGet(saga, IDP.tokenFor(user, "USER")), HttpStatus.FORBIDDEN, "FORBIDDEN");
+    // Starting a saga is for the services alone
+    expectProblem(
+        sendPost("/api/v1/admin/sagas", IDP.tokenFor(user, "ADMIN"), "key-1"),
+        HttpStatus.NOT_FOUND,
+        "NOT_FOUND");
+    expectProblem(
+        sendGet("/api/v1/orchestration/sagas", IDP.tokenFor(user, "ADMIN")),
+        HttpStatus.NOT_FOUND,
+        "NOT_FOUND");
   }
 
   @Test
   void reportsUnavailableServices() {
+    // Routed (the role passed), but nothing answers
     expectProblem(
-            sendGet("/api/v1/orchestration/sagas", IDP.tokenFor(user)),
+            sendGet("/api/v1/admin/sagas/" + UUID.randomUUID(), IDP.tokenFor(user, "ADMIN")),
             HttpStatus.SERVICE_UNAVAILABLE,
             "SERVICE_UNAVAILABLE")
         .expectHeader()
         .exists("Retry-After");
+  }
+
+  @Test
+  void signsInThroughTheIdentityProvider() {
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/token"))
+                .withBasicAuth("booking-gateway", "gateway-secret")
+                .withRequestBody(containing("grant_type=password"))
+                .withRequestBody(containing("username=" + user))
+                .willReturn(okJson(TOKENS)));
+
+    signIn("{\"username\":\"" + user + "\",\"password\":\"pw\"}")
+        .expectStatus()
+        .isOk()
+        .expectHeader()
+        .cacheControl(CacheControl.noStore())
+        .expectBody()
+        .jsonPath("$.access_token")
+        .isEqualTo("access-1")
+        .jsonPath("$.refresh_token")
+        .isEqualTo("refresh-1")
+        .jsonPath("$.expires_in")
+        .isEqualTo(900)
+        // The ID token and the provider's session stay behind
+        .jsonPath("$.id_token")
+        .doesNotExist()
+        .jsonPath("$.session_state")
+        .doesNotExist();
+  }
+
+  @Test
+  void exchangesAnAuthorizationCodeWithItsVerifier() {
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/token"))
+                .withRequestBody(containing("grant_type=authorization_code"))
+                .withRequestBody(containing("code_verifier=verifier-" + user))
+                .willReturn(okJson(TOKENS)));
+
+    signIn(
+            "{\"code\":\"c\",\"codeVerifier\":\"verifier-"
+                + user
+                + "\",\"redirectUri\":\"https://app.test/cb\"}")
+        .expectStatus()
+        .isOk();
+    expectProblem(signIn("{\"code\":\"c\"}"), HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+  }
+
+  @Test
+  void signsInPartnersWithTheirOwnClient() {
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/token"))
+                .withBasicAuth("partner-" + user, "partner-secret")
+                .withRequestBody(containing("grant_type=client_credentials"))
+                .willReturn(okJson(TOKENS)));
+
+    signIn("{\"clientId\":\"partner-" + user + "\",\"clientSecret\":\"partner-secret\"}")
+        .expectStatus()
+        .isOk();
+  }
+
+  @Test
+  void refreshesAndRevokesTokens() {
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/token"))
+                .withRequestBody(containing("refresh_token=refresh-" + user))
+                .willReturn(okJson(TOKENS)));
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/token"))
+                .withRequestBody(containing("refresh_token=used-" + user))
+                .willReturn(
+                    aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"invalid_grant\"}")));
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/revoke"))
+                .withRequestBody(containing("token=refresh-" + user))
+                .willReturn(ok()));
+
+    authCall("refresh", "{\"refreshToken\":\"refresh-" + user + "\"}")
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.access_token")
+        .isEqualTo("access-1");
+    expectProblem(
+        authCall("refresh", "{\"refreshToken\":\"used-" + user + "\"}"),
+        HttpStatus.UNAUTHORIZED,
+        "UNAUTHENTICATED");
+    authCall("logout", "{\"refreshToken\":\"refresh-" + user + "\"}").expectStatus().isNoContent();
+  }
+
+  @Test
+  void reportsAnIdentityProviderThatFails() {
+    IDP.server()
+        .stubFor(
+            post(urlEqualTo("/token"))
+                .withRequestBody(containing("username=down-" + user))
+                .willReturn(serviceUnavailable()));
+
+    expectProblem(
+        signIn("{\"username\":\"down-" + user + "\",\"password\":\"pw\"}"),
+        HttpStatus.SERVICE_UNAVAILABLE,
+        "SERVICE_UNAVAILABLE");
+    expectProblem(signIn("{}"), HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+    expectProblem(authCall("refresh", "{}"), HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+  }
+
+  @Test
+  void limitsSignInAttemptsPerAddress() {
+    for (int i = 0; i < 3; i++) {
+      signIn("{}").expectStatus().isBadRequest();
+    }
+
+    expectProblem(signIn("{}"), HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED");
+    // Other calls from the address have their own bucket
+    sendGet(BOOKINGS, IDP.tokenFor(user)).expectStatus().isOk();
   }
 
   @Test
@@ -327,7 +539,11 @@ class ApiGatewayIT {
   @Test
   void servesHealthAndMetricsOnTheManagementPortOnly() {
     var management =
-        WebTestClient.bindToServer().baseUrl("http://localhost:" + managementPort).build();
+        WebTestClient.bindToServer()
+            .baseUrl("http://localhost:" + managementPort)
+            // The scrape grows with every route and status seen
+            .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
+            .build();
     sendGet(BOOKINGS, IDP.tokenFor(user)).expectStatus().isOk();
 
     for (var path : new String[] {"", "/liveness", "/readiness"}) {
@@ -389,6 +605,20 @@ class ApiGatewayIT {
                 h.set("Idempotency-Key", idempotencyKey);
               }
             })
+        .exchange();
+  }
+
+  private ResponseSpec signIn(String body) {
+    return authCall("token", body);
+  }
+
+  /** No token and no Idempotency-Key: neither is needed to sign in. */
+  private ResponseSpec authCall(String endpoint, String body) {
+    return http.post()
+        .uri("/api/v1/auth/" + endpoint)
+        .header("X-Forwarded-For", ip)
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(body)
         .exchange();
   }
 

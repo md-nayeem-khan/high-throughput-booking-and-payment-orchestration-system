@@ -22,6 +22,6 @@ class ApiGatewayApplicationTest {
             "inventory-service",
             "inventory-admin",
             "payment-webhooks",
-            "orchestration-service");
+            "saga-administration");
   }
 }

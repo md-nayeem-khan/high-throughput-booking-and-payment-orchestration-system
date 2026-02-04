@@ -4,8 +4,16 @@
 
 - Base path `/api/v1`. **Versioning policy**: URI-versioned; a breaking change mints `/api/v2` and runs alongside `/v1` for a deprecation window (≥ 6 months) announced via `Deprecation` + `Sunset` headers. Additive changes (new optional fields) do not bump the version; clients must ignore unknown fields.
 - JSON request/response, UTF-8. Money is always `{"amountMinor": <long>, "currency": "USD"}` — integer minor units ([ADR-012](architecture-decision-records.md)); no decimals on the wire.
-- AuthN: `Authorization: Bearer <JWT>` validated at the gateway; `userId` derives from the token, never from the body.
-- All mutating endpoints except the webhook **require** `Idempotency-Key` (128-bit CSPRNG value); the gateway rejects its absence with `400 IDEMPOTENCY_KEY_REQUIRED`.
+- AuthN: `Authorization: Bearer <JWT>` (OAuth2/OIDC access token, 15 minutes), validated at the gateway and again by each service; `userId` derives from the token's `sub`, never from the body — except that a `PARTNER` names the user it books for. Tokens come from [`/api/v1/auth`](#authentication-apiv1auth).
+- AuthZ: roles from the token's `roles` claim, checked per endpoint (`@PreAuthorize`). A role that does not allow the call ⇒ `403 FORBIDDEN`; a booking the caller may not see ⇒ `404 NOT_FOUND` (its existence is not disclosed).
+
+  | Role | Bookings | Also |
+  |---|---|---|
+  | `USER` | creates, sees, cancels and pays its own | |
+  | `PARTNER` | creates for a `userId` it names; sees and cancels those it made | its own rate limit |
+  | `SUPPORT` | sees any (lists name a `userId`); refunds paid ones | |
+  | `ADMIN` | everything `SUPPORT` may, and cancels any unpaid one | inventory capacity, sagas |
+- All mutating endpoints except the webhook and `/api/v1/auth` **require** `Idempotency-Key` (128-bit CSPRNG value); the gateway rejects its absence with `400 IDEMPOTENCY_KEY_REQUIRED`.
 - Correlation: clients may send `X-Request-Id` (up to 64 of `A-Z a-z 0-9 . _ -`; anything else is replaced); it is propagated into traces and echoed back.
 
 ## Error Model (RFC 7807)
@@ -58,13 +66,21 @@ All non-2xx responses are `application/problem+json`:
 
 ## Endpoints
 
+### Authentication (`/api/v1/auth`)
+
+The gateway signs clients in at the identity provider (Keycloak, realm `booking`; `infrastructure/keycloak`), so clients need to know only the gateway. No token and no `Idempotency-Key`; a rate limit of its own per IP (20/min) against guessing. Responses are `Cache-Control: no-store` and carry only `access_token`, `token_type`, `expires_in` (900), `refresh_token`, `refresh_expires_in` and `scope`.
+
+- `POST /api/v1/auth/token` with one of: `{ "code", "codeVerifier", "redirectUri" }` (authorization code with PKCE S256, for apps: the user signs in at the provider's page), `{ "clientId", "clientSecret" }` (a partner's client credentials) or `{ "username", "password" }` (development only, `gateway.auth.password-grant-enabled`). `401 UNAUTHENTICATED` if the provider refuses, `503` if it cannot be reached, `404` if sign-in is not configured.
+- `POST /api/v1/auth/refresh` with `{ "refreshToken" }`: a new access token **and a new refresh token**; the old refresh token stops working (rotation: a stolen one that is replayed fails, and so does the session's next legitimate refresh, which exposes the theft). Refresh tokens expire after 30 minutes unused, sessions after 10 hours.
+- `POST /api/v1/auth/logout` with `{ "refreshToken" }`: `204`; the refresh token is revoked (RFC 7009). Access tokens stay valid until they expire, at most 15 minutes.
+
 ### `POST /api/v1/bookings` — create hold
 
-Request: `{ "itemId": "...", "quantity": 2 }` · Success `201`:
+Request: `{ "itemId": "...", "quantity": 2 }`; a `PARTNER` adds `"userId": "…"`, the user it books for (the booking is that user's: it counts against their hold limits and they see it; the partner is recorded as `bookedBy`). `userId` from anyone else ⇒ `403 FORBIDDEN`; a partner without it ⇒ `400`. Roles `USER`, `PARTNER`. Success `201`:
 
 ```json
 {
-  "bookingId": "b-…", "status": "PENDING_PAYMENT",
+  "bookingId": "b-…", "userId": "u-…", "status": "PENDING_PAYMENT",
   "itemId": "…", "quantity": 2,
   "amount": {"amountMinor": 25800, "currency": "USD"},
   "expiresAt": "2026-08-03T12:10:00Z",
@@ -90,7 +106,7 @@ Errors: `INVALID_STATE` 409 (expired/cancelled/already confirmed/attempts exhaus
 
 ### `GET /api/v1/bookings/{id}` — status (the polling target)
 
-`200` with the booking, current `paymentStatus` (`NONE | PROCESSING | DECLINED | CONFIRMED`), `paymentAttemptsRemaining`, `expiresAt`, and `ETag` (the booking `version`). Responses during `PROCESSING` include `Retry-After` (2 s normally; may rise to 5 s under load — clients must honor it). Declines surface here as data (`paymentStatus: DECLINED`, `declineReason`), not as HTTP errors — the `202` was already accepted. Reads are served from the status projection / primary per [capacity-and-slo.md §5](capacity-and-slo.md).
+`200` with the booking (also `userId`, and `bookedBy` when a partner made it), current `paymentStatus` (`NONE | PROCESSING | DECLINED | CONFIRMED | REFUNDED`), `paymentAttemptsRemaining`, `expiresAt`, and `ETag` (the booking `version`). Responses during `PROCESSING` include `Retry-After` (2 s normally; may rise to 5 s under load — clients must honor it). Declines surface here as data (`paymentStatus: DECLINED`, `declineReason`), not as HTTP errors — the `202` was already accepted. Reads are served from the status projection / primary per [capacity-and-slo.md §5](capacity-and-slo.md).
 
 `?include=item` adds `item: {available, stale}`, the live availability of the booked item from Inventory. If Inventory cannot answer, the booking is returned with `206 Partial Content`, no `item`, and `missing: ["item"]`; everything else in the body is complete. A `QUEUED` booking carries `Retry-After`.
 
@@ -98,9 +114,15 @@ Errors: `INVALID_STATE` 409 (expired/cancelled/already confirmed/attempts exhaus
 
 Cursor-based (opaque cursor = encoded `(created_at, id)`; stable under inserts, backed by `idx_bookings_user_created`). Response: `{ "items": […], "nextCursor": "…" }`; `limit` ≤ 100. Offset pagination is deliberately not offered.
 
+Whose bookings: a `USER`'s own; a `PARTNER`'s, the ones it made (`idx_bookings_created_by`); `SUPPORT` and `ADMIN` name the user with `?userId=` (`400` without it). `?userId=` naming someone else, from a user ⇒ `403`.
+
+### `POST /api/v1/bookings/{id}/refund` — refund a paid booking (`SUPPORT`, `ADMIN`)
+
+Gives back the captured payment of a `CONFIRMED` or `COMPLETED` booking through the Payment Service (gateway key `booking-refund-{id}`, so the money goes back once however often it is asked), then ends the booking: `CANCELLED` with `statusReason` `REFUNDED` and `paymentStatus` `REFUNDED`. `200` with the booking; `202` with `Retry-After: 5` while the payment gateway has not confirmed the refund (repeat the call); `200` again for a booking already refunded. `409 INVALID_STATE` if the booking was not paid for, `503` if the Payment Service cannot be reached. The refunded units stay sold; offering them again is an inventory decision. Each refund is logged with the staff member's subject.
+
 ### `POST /api/v1/bookings/{id}/cancel` — cancel a pending booking
 
-Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases the hold; `200` with the cancelled booking). A live attempt ⇒ `409 PAYMENT_IN_PROGRESS` — wait for the outcome, then cancel; this gate is what makes it impossible for a cancel to land inside the saga's pivot-to-confirm window ([data-model-and-flow.md](../architecture/data-model-and-flow.md#write-path-create-booking--confirmed)). Other concurrency: the server CAS-guards on state — if payment already confirmed the booking, returns `409 INVALID_STATE` with the current representation; clients wanting stricter control may send `If-Match: <ETag>` and receive `412` on version mismatch. Cancelling a `CONFIRMED` booking: `409` (admin-manual workflow; out of scope — problem-statement.md).
+Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases the hold; `200` with the cancelled booking). A live attempt ⇒ `409 PAYMENT_IN_PROGRESS` — wait for the outcome, then cancel; this gate is what makes it impossible for a cancel to land inside the saga's pivot-to-confirm window ([data-model-and-flow.md](../architecture/data-model-and-flow.md#write-path-create-booking--confirmed)). Other concurrency: the server CAS-guards on state — if payment already confirmed the booking, returns `409 INVALID_STATE` with the current representation; clients wanting stricter control may send `If-Match: <ETag>` and receive `412` on version mismatch. Cancelling a `CONFIRMED` booking: `409`; support refunds it instead ([refund](#post-apiv1bookingsidrefund--refund-a-paid-booking-support-admin)). Roles: the user, the partner that made it, or `ADMIN`; `SUPPORT` cannot cancel (`403`).
 
 ### `GET /api/v1/inventory/{itemId}` — availability (advisory)
 
@@ -152,13 +174,13 @@ Written to the outbox in the transaction that finishes a saga and relayed to Kaf
 
 `GET /api/v1/notifications?userId=...` or `?bookingId=...` · the notifications sent (recipients masked) with every delivery attempt. The service creates one notification per event and channel (e-mail when the event has an address, SMS when it has a phone number), sends through SendGrid and Twilio (`notification.email.provider=sendgrid`, `notification.sms.provider=twilio`; the default `log` provider only logs), retries a delivery 3 times (1 s, 5 s, 25 s), then marks it `FAILED` and publishes it to `notifications.DLT`. An event that cannot be read goes to `<topic>.DLT` after the consumer's retries.
 
-### Admin (RBAC `ADMIN`/`SUPPORT`, summarized)
+### Admin (`ADMIN`)
 
-`PUT /api/v1/admin/inventory/{itemId}/capacity` with `{ "totalCapacity": 500 }` (`ADMIN` in the token's `roles` claim; optimistic-locked, retried with backoff, then `503`; `409 INVALID_STATE` below the units already held or sold), `GET /api/v1/admin/sagas/{id}` + `POST /api/v1/admin/sagas/{id}/retry|compensate` (stuck-saga tooling, [failure-scenarios.md §5.3](failure-scenarios.md)), reconciliation break queue endpoints.
+The gateway lets only `ADMIN` tokens through to `/api/v1/admin/**` (`403` otherwise), and the services check again. `PUT /api/v1/admin/inventory/{itemId}/capacity` with `{ "totalCapacity": 500 }` (optimistic-locked, retried with backoff, then `503`; `409 INVALID_STATE` below the units already held or sold). `GET /api/v1/admin/sagas/{id}` and `POST /api/v1/admin/sagas/{id}/compensate` (stuck-saga tooling, [failure-scenarios.md §5.3](failure-scenarios.md)): the gateway rewrites them to the Orchestrator's `/api/v1/sagas/…`; starting a saga is not routed.
 
 ## Rate Limiting
 
-Per user 100 req/min; per IP 10 k/min; per-item flash-sale admission (capacity doc §2). `429` responses carry `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`. Enforcement at the gateway ([ADR-011](architecture-decision-records.md)); fail-open semantics per [failure-scenarios.md §4.3](failure-scenarios.md).
+Per user 100 req/min (a `PARTNER`: 6 000/min, since it books for many users); per IP 10 k/min (sign-in: 20/min); per-item flash-sale admission (capacity doc §2). `429` responses carry `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`. Enforcement at the gateway ([ADR-011](architecture-decision-records.md)); fail-open semantics per [failure-scenarios.md §4.3](failure-scenarios.md).
 
 ## Resilience of Internal Calls
 

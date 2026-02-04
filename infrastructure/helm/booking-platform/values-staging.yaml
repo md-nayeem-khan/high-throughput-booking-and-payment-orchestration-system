@@ -17,6 +17,9 @@ auth:
   issuer: https://auth.staging.booking.example.com/realms/booking
   jwkSetUri: https://auth.staging.booking.example.com/realms/booking/protocol/openid-connect/certs
   audience: booking-api
+  gateway:
+    tokenUri: https://auth.staging.booking.example.com/realms/booking/protocol/openid-connect/token
+    revocationUri: https://auth.staging.booking.example.com/realms/booking/protocol/openid-connect/revoke
 
 secrets:
   create: false

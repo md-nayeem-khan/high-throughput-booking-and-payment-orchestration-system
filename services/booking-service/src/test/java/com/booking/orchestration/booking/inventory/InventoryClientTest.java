@@ -51,7 +51,8 @@ class InventoryClientTest {
         new BookingProperties(
             null,
             new BookingProperties.Inventory(URI.create(server.baseUrl()), Duration.ofSeconds(3)),
-            new BookingProperties.Queue(true, Duration.ofMinutes(15)));
+            new BookingProperties.Queue(true, Duration.ofMinutes(15)),
+            null);
     client =
         new HttpInventoryClient(
             RestClient.builder(), properties, PlatformResilience.withDefaults());

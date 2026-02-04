@@ -16,7 +16,7 @@ import com.booking.orchestration.apigateway.ratelimit.RateLimitGuard;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
 
-/** Limits each client address, with a separate bucket for webhooks. */
+/** Limits each client address, with separate buckets for webhooks and for sign-in. */
 @Component
 @Order(FilterOrder.IP_RATE_LIMIT)
 @RequiredArgsConstructor
@@ -35,11 +35,16 @@ class IpRateLimitFilter implements WebFilter {
     var limits = properties.rateLimits();
     return WebhookRequests.MATCHER
         .matches(exchange)
+        .zipWith(AuthRequests.MATCHER.matches(exchange))
         .flatMap(
-            webhook ->
-                webhook.isMatch()
-                    ? guard.filter(exchange, chain, "webhook", ip, limits.webhook())
-                    : guard.filter(exchange, chain, "ip", ip, limits.ip()));
+            matches -> {
+              if (matches.getT1().isMatch()) {
+                return guard.filter(exchange, chain, "webhook", ip, limits.webhook());
+              }
+              return matches.getT2().isMatch()
+                  ? guard.filter(exchange, chain, "auth", ip, limits.auth())
+                  : guard.filter(exchange, chain, "ip", ip, limits.ip());
+            });
   }
 
   private String clientIp(ServerWebExchange exchange) {

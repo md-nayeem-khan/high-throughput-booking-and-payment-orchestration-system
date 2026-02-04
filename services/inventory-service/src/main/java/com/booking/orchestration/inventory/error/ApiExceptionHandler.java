@@ -8,6 +8,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -24,6 +25,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   @ExceptionHandler(InventoryException.class)
   ResponseEntity<Object> inventory(InventoryException e, HttpServletRequest request) {
     return Problems.response(e.getCode(), e.getMessage(), request);
+  }
+
+  /** A @PreAuthorize check refused the caller. */
+  @ExceptionHandler(AccessDeniedException.class)
+  ResponseEntity<Object> forbidden(HttpServletRequest request) {
+    return Problems.response(ErrorCode.FORBIDDEN, "Your role does not allow this.", request);
   }
 
   /** Still conflicting after the retries. */

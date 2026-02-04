@@ -39,6 +39,10 @@ public class Booking {
   @Column(nullable = false, updatable = false)
   private String userId;
 
+  /** The partner that booked for the user; null when the user booked for themselves. */
+  @Column(updatable = false)
+  private String createdBy;
+
   @Column(name = "inventory_item_id", nullable = false, updatable = false)
   private String itemId;
 
@@ -112,6 +116,12 @@ public class Booking {
     return booking;
   }
 
+  /** Records the partner that made a new booking for its user. */
+  public Booking bookedBy(String partner) {
+    this.createdBy = partner;
+    return this;
+  }
+
   /** Inventory has now been held: the queued booking gets its price and starts waiting for pay. */
   public boolean price(long amountMinor, String currency, Instant expiresAt, Instant now) {
     if (status == BookingStatus.PENDING_PAYMENT) {
@@ -166,6 +176,27 @@ public class Booking {
     return true;
   }
 
+  /**
+   * The money of a paid booking was given back: the booking ends. Its units stay sold; offering
+   * them again is a decision for whoever manages the inventory.
+   */
+  public boolean refund(Instant now) {
+    if (status == BookingStatus.CANCELLED && statusReason == StatusReason.REFUNDED) {
+      return false;
+    }
+    requirePaid("refunded");
+    moveTo(BookingStatus.CANCELLED, StatusReason.REFUNDED, now);
+    return true;
+  }
+
+  /** Throws unless the booking has been paid for (and not yet refunded). */
+  public void requirePaid(String action) {
+    if (status != BookingStatus.CONFIRMED && status != BookingStatus.COMPLETED) {
+      throw new BookingException(
+          ErrorCode.INVALID_STATE, "A " + status + " booking cannot be " + action + ".");
+    }
+  }
+
   /** Whether the hold's deadline has passed. */
   public boolean holdHasRunOut(Instant now) {
     return expiresAt != null && !now.isBefore(expiresAt);
@@ -188,6 +219,9 @@ public class Booking {
   public PaymentStatus paymentStatus() {
     if (status == BookingStatus.CONFIRMED || status == BookingStatus.COMPLETED) {
       return PaymentStatus.CONFIRMED;
+    }
+    if (statusReason == StatusReason.REFUNDED) {
+      return PaymentStatus.REFUNDED;
     }
     if (paymentInFlight) {
       return PaymentStatus.PROCESSING;

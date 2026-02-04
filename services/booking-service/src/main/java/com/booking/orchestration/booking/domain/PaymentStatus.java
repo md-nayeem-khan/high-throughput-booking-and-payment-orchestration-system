@@ -4,5 +4,6 @@ public enum PaymentStatus {
   NONE,
   PROCESSING,
   DECLINED,
-  CONFIRMED
+  CONFIRMED,
+  REFUNDED
 }

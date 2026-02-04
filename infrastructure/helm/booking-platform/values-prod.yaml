@@ -20,6 +20,9 @@ auth:
   issuer: https://auth.booking.example.com/realms/booking
   jwkSetUri: https://auth.booking.example.com/realms/booking/protocol/openid-connect/certs
   audience: booking-api
+  gateway:
+    tokenUri: https://auth.booking.example.com/realms/booking/protocol/openid-connect/token
+    revocationUri: https://auth.booking.example.com/realms/booking/protocol/openid-connect/revoke
 
 secrets:
   create: false

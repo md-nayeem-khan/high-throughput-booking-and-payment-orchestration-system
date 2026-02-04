@@ -225,9 +225,24 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
+      # A partner client books for every virtual user; its token lasts 15 minutes, so it is fetched
+      # just before the run
+      - name: Partner token
+        id: token
+        env:
+          CLIENT_ID: ${{ secrets.LOAD_TEST_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.LOAD_TEST_CLIENT_SECRET }}
+        run: |
+          token=$(jq -n --arg id "$CLIENT_ID" --arg secret "$CLIENT_SECRET" \
+              '{clientId: $id, clientSecret: $secret}' \
+            | curl -fsS -X POST "${{ vars.STAGING_URL }}/api/v1/auth/token" \
+                -H 'Content-Type: application/json' --data-binary @- \
+            | jq -r .access_token)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
       - name: Gatling
         env:
-          LOAD_TEST_TOKEN: ${{ secrets.LOAD_TEST_TOKEN }}
+          LOAD_TEST_TOKEN: ${{ steps.token.outputs.token }}
         run: >-
           ./mvnw -f load-tests/pom.xml gatling:test
           -Dgatling.simulationClass=com.booking.orchestration.loadtest.NormalLoadSimulation

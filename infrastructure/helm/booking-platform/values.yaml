@@ -43,6 +43,14 @@ auth:
   jwkSetUri: ""
   # Optional; when set, tokens must carry it in `aud`
   audience: ""
+  # Sign-in through the gateway (/api/v1/auth): the OAuth2 client it uses at the identity provider.
+  # Off while tokenUri is empty. The client secret is the key gateway-auth-client-secret.
+  gateway:
+    tokenUri: ""
+    revocationUri: ""
+    clientId: booking-gateway
+    # Never in production: the password would pass through the gateway
+    passwordGrantEnabled: false
   # Local development only: accept the tokens of infrastructure/dev/dev-token.sh.
   #   --set auth.devToken.enabled=true --set-file auth.devToken.publicKey=target/dev-idp/public.pem
   devToken:
@@ -55,7 +63,7 @@ auth:
 # secret with the same keys, made by something else (a secret manager, kubectl).
 #   postgres-password  <db>-db-password (booking, inventory, payment, saga, notification)
 #   redis-password     payment-gateway-api-key  payment-gateway-webhook-secret
-#   sendgrid-api-key   twilio-auth-token
+#   sendgrid-api-key   twilio-auth-token  gateway-auth-client-secret
 secrets:
   create: true
   existingSecret: ""
@@ -72,6 +80,8 @@ secrets:
     webhookSecret: ""
   sendgridApiKey: ""
   twilioAuthToken: ""
+  # The secret of auth.gateway.clientId at the identity provider
+  gatewayAuthClientSecret: ""
 
 # ---------------------------------------------------------------------------------------------------
 # The services. Every key is a service; each gets a Deployment, a Service, a ServiceAccount, a
@@ -125,7 +135,8 @@ services:
       checks:
         - {method: GET, path: /api/v1/bookings, status: 401} # the security chain is on
     env: {}
-    secretEnv: {}
+    secretEnv:
+      AUTH_CLIENT_SECRET: gateway-auth-client-secret
 
   booking-service:
     enabled: true
@@ -156,7 +167,8 @@ services:
     port: 8003
     database: payment
     uses: [postgresql, kafka, redis]
-    allowFrom: [api-gateway, orchestration-service]
+    # booking-service: refunds asked for by support
+    allowFrom: [api-gateway, booking-service, orchestration-service]
     smokeTest:
       checks:
         # A forged webhook is refused

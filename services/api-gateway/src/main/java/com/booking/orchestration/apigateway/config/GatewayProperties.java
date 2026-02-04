@@ -28,7 +28,11 @@ public record GatewayProperties(
   }
 
   public record RateLimits(
-      @Valid @NotNull Limit user, @Valid @NotNull Limit ip, @Valid @NotNull Limit webhook) {}
+      @Valid @NotNull Limit user,
+      @Valid @NotNull Limit ip,
+      @Valid @NotNull Limit webhook,
+      @Valid @NotNull Limit auth,
+      @Valid @NotNull Limit partner) {}
 
   /** A token bucket: bursts up to {@code capacity}, refilled evenly over {@code window}. */
   public record Limit(@Min(1) int capacity, @NotNull @DurationMin(seconds = 1) Duration window) {}

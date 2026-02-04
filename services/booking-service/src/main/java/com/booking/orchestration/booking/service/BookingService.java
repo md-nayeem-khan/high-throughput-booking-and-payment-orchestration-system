@@ -26,6 +26,8 @@ import com.booking.orchestration.booking.idempotency.IdempotencyStore;
 import com.booking.orchestration.booking.idempotency.StoredResponse;
 import com.booking.orchestration.booking.inventory.InventoryClient;
 import com.booking.orchestration.booking.inventory.InventoryClient.ReleaseReason;
+import com.booking.orchestration.booking.payment.PaymentClient;
+import com.booking.orchestration.booking.service.Caller.Role;
 import com.booking.orchestration.common.resilience.DatabaseRetry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,7 +48,7 @@ public class BookingService {
   private static final int OK = 200;
   private static final int ACCEPTED = 202;
 
-  /** A page of a user's history; `nextCursor` is null on the last one. */
+  /** A page of bookings; `nextCursor` is null on the last one. */
   public record Page(List<BookingView> items, String nextCursor) {
 
     public Page {
@@ -65,13 +67,23 @@ public class BookingService {
   private final Clock clock;
   private final BookingMetrics metrics;
   private final BookingEvents events;
+  private final PaymentClient payments;
 
-  /** Holds inventory and records the booking, both under `bookingId`. */
+  /** Where a refund stands: `pending` while the payment gateway has not confirmed it. */
+  public record Refund(Booking booking, boolean pending) {}
+
+  /**
+   * Holds inventory and records the booking, both under `bookingId`.
+   *
+   * @param onBehalfOf the user a partner books for; null when callers book for themselves
+   */
   @DatabaseRetry
   public StoredResponse create(
-      UUID bookingId, String userId, String key, String itemId, int quantity) {
+      UUID bookingId, Caller caller, String onBehalfOf, String key, String itemId, int quantity) {
     try {
-      var response = place(bookingId, userId, key, itemId, quantity);
+      var customer = customerOf(caller, onBehalfOf);
+      var partner = customer.equals(caller.subject()) ? null : caller.subject();
+      var response = place(bookingId, caller.subject(), customer, partner, key, itemId, quantity);
       if (!response.replayed()) {
         metrics.request(response.status() == ACCEPTED ? "queued" : "created");
       }
@@ -82,8 +94,34 @@ public class BookingService {
     }
   }
 
+  /** Whom the booking is for: a partner names its user, everybody else books for themselves. */
+  private static String customerOf(Caller caller, String onBehalfOf) {
+    if (onBehalfOf == null) {
+      if (!caller.is(Role.USER)) {
+        throw new BookingException(
+            ErrorCode.VALIDATION_FAILED, "Name the userId this booking is made for.");
+      }
+      return caller.subject();
+    }
+    if (!caller.is(Role.PARTNER)) {
+      throw new BookingException(ErrorCode.FORBIDDEN, "Only partners book for other users.");
+    }
+    return onBehalfOf;
+  }
+
+  /**
+   * @param scope whose Idempotency-Keys these are: the caller
+   * @param userId whom the booking is for
+   * @param partner the partner booking for the user, or null
+   */
   private StoredResponse place(
-      UUID bookingId, String userId, String key, String itemId, int quantity) {
+      UUID bookingId,
+      String scope,
+      String userId,
+      String partner,
+      String key,
+      String itemId,
+      int quantity) {
     // A run of this request that already committed must not be judged against its own hold
     if (!bookings.existsById(bookingId)) {
       // Refuse early, before holding anything; checked again under a lock below
@@ -95,7 +133,7 @@ public class BookingService {
     } catch (BookingException e) {
       if (e.getCode() == ErrorCode.SERVICE_UNAVAILABLE && properties.queue().enabled()) {
         // Inventory cannot be asked: take the booking now and hold the units when it can
-        return enqueue(bookingId, userId, key, itemId, quantity);
+        return enqueue(bookingId, scope, userId, partner, key, itemId, quantity);
       }
       throw e;
     }
@@ -109,26 +147,27 @@ public class BookingService {
             lockHoldsOf(userId);
             if (bookings.existsById(bookingId)) {
               // A slower run of this same request got here first
-              var stored = idempotency.find(userId, key).orElseThrow();
+              var stored = idempotency.find(scope, key).orElseThrow();
               return new StoredResponse(stored.responseStatus(), stored.responseBody(), true);
             }
             requireWithinHoldLimit(userId, itemId);
             var booking =
                 bookings.saveAndFlush(
                     Booking.hold(
-                        bookingId,
-                        userId,
-                        itemId,
-                        quantity,
-                        amount,
-                        hold.currency(),
-                        hold.expiresAt(),
-                        clock.instant()));
+                            bookingId,
+                            userId,
+                            itemId,
+                            quantity,
+                            amount,
+                            hold.currency(),
+                            hold.expiresAt(),
+                            clock.instant())
+                        .bookedBy(partner));
             history.save(BookingHistory.of(booking, null));
             events.created(booking);
             metrics.statusChange(booking.getStatus());
             var body = toJson(BookingView.of(booking));
-            idempotency.complete(userId, key, CREATED, body);
+            idempotency.complete(scope, key, CREATED, body);
             return new StoredResponse(CREATED, body, false);
           });
     } catch (BookingException e) {
@@ -139,24 +178,31 @@ public class BookingService {
 
   /** Accepts a booking without a hold. The same booking id is used when the hold is made later. */
   private StoredResponse enqueue(
-      UUID bookingId, String userId, String key, String itemId, int quantity) {
+      UUID bookingId,
+      String scope,
+      String userId,
+      String partner,
+      String key,
+      String itemId,
+      int quantity) {
     log.warn("Inventory is unavailable; queueing booking {}", bookingId);
     return transactions.execute(
         tx -> {
           lockHoldsOf(userId);
           if (bookings.existsById(bookingId)) {
-            var stored = idempotency.find(userId, key).orElseThrow();
+            var stored = idempotency.find(scope, key).orElseThrow();
             return new StoredResponse(stored.responseStatus(), stored.responseBody(), true);
           }
           requireWithinHoldLimit(userId, itemId);
           var booking =
               bookings.saveAndFlush(
-                  Booking.queued(bookingId, userId, itemId, quantity, clock.instant()));
+                  Booking.queued(bookingId, userId, itemId, quantity, clock.instant())
+                      .bookedBy(partner));
           history.save(BookingHistory.of(booking, null));
           events.created(booking);
           metrics.statusChange(booking.getStatus());
           var body = toJson(BookingView.of(booking));
-          idempotency.complete(userId, key, ACCEPTED, body);
+          idempotency.complete(scope, key, ACCEPTED, body);
           return new StoredResponse(ACCEPTED, body, false);
         });
   }
@@ -228,8 +274,12 @@ public class BookingService {
     }
   }
 
-  public Booking get(UUID bookingId, String userId) {
-    return bookings.findByIdAndUserId(bookingId, userId).orElseThrow(BookingService::noSuchBooking);
+  /** A booking the caller may see; one they may not is reported as missing, not as forbidden. */
+  public Booking get(UUID bookingId, Caller caller) {
+    return bookings
+        .findById(bookingId)
+        .filter(caller::canSee)
+        .orElseThrow(BookingService::noSuchBooking);
   }
 
   /** A booking by id alone: for the other services, which are not acting for a user. */
@@ -237,14 +287,28 @@ public class BookingService {
     return bookings.findById(bookingId).orElseThrow(BookingService::noSuchBooking);
   }
 
-  public Page list(String userId, String cursor, int limit) {
+  /**
+   * Lists bookings, newest first: a user's own, those a partner made, or, for support and
+   * administrators, those of the user they name.
+   *
+   * @param userId whose bookings to list; staff must name one, others may only name themselves
+   */
+  public Page list(Caller caller, String userId, String cursor, int limit) {
     // One extra row tells whether there is a next page
+    var after = cursor == null ? null : BookingCursor.parse(cursor);
     List<Booking> rows;
-    if (cursor == null) {
-      rows = bookings.findByUserIdOrderByCreatedAtDescIdDesc(userId, Limit.of(limit + 1));
+    if (userId == null && !caller.is(Role.USER) && caller.is(Role.PARTNER)) {
+      var partner = caller.subject();
+      rows =
+          after == null
+              ? bookings.findByCreatedByOrderByCreatedAtDescIdDesc(partner, Limit.of(limit + 1))
+              : bookings.findPageCreatedByAfter(partner, after.createdAt(), after.id(), limit + 1);
     } else {
-      var after = BookingCursor.parse(cursor);
-      rows = bookings.findPageAfter(userId, after.createdAt(), after.id(), limit + 1);
+      var owner = ownerToList(caller, userId);
+      rows =
+          after == null
+              ? bookings.findByUserIdOrderByCreatedAtDescIdDesc(owner, Limit.of(limit + 1))
+              : bookings.findPageAfter(owner, after.createdAt(), after.id(), limit + 1);
     }
     var more = rows.size() > limit;
     var page = more ? rows.subList(0, limit) : rows;
@@ -253,13 +317,28 @@ public class BookingService {
         more ? BookingCursor.after(page.get(limit - 1)) : null);
   }
 
+  private static String ownerToList(Caller caller, String userId) {
+    if (userId == null) {
+      if (caller.is(Role.USER)) {
+        return caller.subject();
+      }
+      throw new BookingException(
+          ErrorCode.VALIDATION_FAILED, "Name the userId whose bookings to list.");
+    }
+    if (caller.isStaff() || (caller.is(Role.USER) && userId.equals(caller.subject()))) {
+      return userId;
+    }
+    throw new BookingException(ErrorCode.FORBIDDEN, "You may only list your own bookings.");
+  }
+
   /**
-   * Cancels the user's own unpaid booking and releases its hold.
+   * Cancels an unpaid booking and releases its hold: the user's own, one the partner made, or any
+   * for an administrator.
    *
    * @param expectedVersion if not null, cancel only that version
    */
   @DatabaseRetry
-  public StoredResponse cancel(UUID bookingId, String userId, String key, Long expectedVersion) {
+  public StoredResponse cancel(UUID bookingId, Caller caller, String key, Long expectedVersion) {
     record Cancelled(String itemId, String body) {}
 
     var cancelled =
@@ -267,7 +346,11 @@ public class BookingService {
             () ->
                 transactions.execute(
                     tx -> {
-                      var booking = get(bookingId, userId);
+                      var booking = get(bookingId, caller);
+                      if (!caller.canCancel(booking)) {
+                        throw new BookingException(
+                            ErrorCode.FORBIDDEN, "Your role does not allow cancelling it.");
+                      }
                       if (expectedVersion != null
                           && !expectedVersion.equals(booking.getVersion())) {
                         throw new BookingException(
@@ -279,12 +362,34 @@ public class BookingService {
                         throw new BookingException(e, BookingView.of(booking));
                       }
                       var body = toJson(BookingView.of(booking));
-                      idempotency.complete(userId, key, OK, body);
+                      idempotency.complete(caller.subject(), key, OK, body);
                       return new Cancelled(booking.getItemId(), body);
                     }));
     // Also when it was cancelled before: an earlier release may have failed
     releaseQuietly(bookingId, cancelled.itemId(), ReleaseReason.USER_CANCELLED);
     return new StoredResponse(OK, cancelled.body(), false);
+  }
+
+  /**
+   * Gives a paid booking's money back and ends it, for support or an administrator. Safe to repeat:
+   * the payment is refunded once, and a refunded booking is returned as it is.
+   */
+  public Refund refund(UUID bookingId, Caller caller) {
+    if (!caller.isStaff()) {
+      throw new BookingException(ErrorCode.FORBIDDEN, "Only support staff refund bookings.");
+    }
+    var booking = find(bookingId);
+    if (booking.getStatusReason() == StatusReason.REFUNDED) {
+      return new Refund(booking, false);
+    }
+    booking.requirePaid("refunded");
+    log.info("Refund of booking {} requested by {}", bookingId, caller.subject());
+    if (payments.refund(bookingId) == PaymentClient.Refund.PENDING) {
+      return new Refund(booking, true);
+    }
+    var refunded = transition(bookingId, Booking::refund);
+    log.info("Booking {} refunded; requested by {}", bookingId, caller.subject());
+    return new Refund(refunded, false);
   }
 
   /** Marks a booking as paid for. For the payment saga; there is no public endpoint. */

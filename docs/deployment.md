@@ -86,7 +86,7 @@ has:
 | `KUBECONFIG` | secret | a kubeconfig whose user may manage the namespace `booking-platform` |
 | `SMOKE_TOKEN` | secret, optional | a token of a `USER`; without it, the smoke test checks only what needs no token |
 | `STAGING_URL` / `PRODUCTION_URL` | variable | the public address, e.g. `https://api.staging.booking.example.com` |
-| `LOAD_TEST_TOKEN` | secret (staging) | the token the load test sends |
+| `LOAD_TEST_CLIENT_ID`, `LOAD_TEST_CLIENT_SECRET` | secret (staging) | a `PARTNER` client at the identity provider: the load test signs in with it and books for its virtual users |
 | `LOAD_TEST_SCALE` | variable (staging), optional | share of the simulation's users, default `0.1` |
 
 Repository-wide, optional: `SONAR_TOKEN` (secret), `SONAR_HOST_URL`, `SONAR_ORGANIZATION` and

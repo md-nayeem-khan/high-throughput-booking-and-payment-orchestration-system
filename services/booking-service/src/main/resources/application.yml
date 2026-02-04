@@ -48,6 +48,10 @@ booking:
   inventory:
     base-url: ${INVENTORY_SERVICE_URI:http://localhost:8002}
     timeout: 2s
+  payment:
+    # Refunds only; the payment gateway can be slow to answer one
+    base-url: ${PAYMENT_SERVICE_URI:http://localhost:8003}
+    timeout: 20s
 
 management:
   endpoints:

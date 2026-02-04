@@ -7,5 +7,7 @@ public enum StatusReason {
   STALE_PENDING,
   PAYMENT_ATTEMPTS_EXHAUSTED,
   QUEUE_TIMEOUT,
-  SOLD_OUT
+  SOLD_OUT,
+  /** Support gave the money of a paid booking back */
+  REFUNDED
 }

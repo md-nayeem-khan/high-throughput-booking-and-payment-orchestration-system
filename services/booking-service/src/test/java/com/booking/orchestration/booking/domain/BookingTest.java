@@ -100,6 +100,25 @@ class BookingTest {
   }
 
   @Test
+  void isRefundedOnceAfterItWasPaidFor() {
+    assertRefused(() -> booking.refund(NOW), ErrorCode.INVALID_STATE);
+    booking.confirm(NOW);
+    booking.complete(NOW);
+
+    assertThat(booking.refund(NOW)).isTrue();
+    assertThat(booking.refund(NOW)).isFalse();
+    assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    assertThat(booking.getStatusReason()).isEqualTo(StatusReason.REFUNDED);
+    assertThat(booking.paymentStatus()).isEqualTo(PaymentStatus.REFUNDED);
+  }
+
+  @Test
+  void remembersThePartnerThatMadeIt() {
+    assertThat(booking.getCreatedBy()).isNull();
+    assertThat(booking.bookedBy("partner-1").getCreatedBy()).isEqualTo("partner-1");
+  }
+
+  @Test
   void showsAFailedAttemptAsDeclined() {
     ReflectionTestUtils.setField(booking, "paymentAttempts", (short) 1);
 

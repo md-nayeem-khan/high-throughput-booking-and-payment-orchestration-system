@@ -10,6 +10,7 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -30,6 +31,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     return ResponseEntity.status(response.getStatusCode())
         .headers(response.getHeaders())
         .body(Problems.of(e, request));
+  }
+
+  /** The caller's role does not allow the operation (@PreAuthorize). */
+  @ExceptionHandler(AccessDeniedException.class)
+  ResponseEntity<Object> forbidden(HttpServletRequest request) {
+    return Problems.response(ErrorCode.FORBIDDEN, "Your role does not allow this.", request);
   }
 
   @ExceptionHandler(OptimisticLockingFailureException.class)

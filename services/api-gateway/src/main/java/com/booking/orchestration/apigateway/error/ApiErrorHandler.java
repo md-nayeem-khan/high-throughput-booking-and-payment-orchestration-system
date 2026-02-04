@@ -33,6 +33,9 @@ class ApiErrorHandler implements ErrorWebExceptionHandler {
     if (exchange.getResponse().isCommitted()) {
       return Mono.error(failure);
     }
+    if (failure instanceof GatewayException e) {
+      return errors.write(exchange, e.getCode(), e.getMessage());
+    }
     var code = codeFor(failure);
     if (code == ErrorCode.SERVICE_UNAVAILABLE) {
       log.warn("Dependency unavailable", failure);

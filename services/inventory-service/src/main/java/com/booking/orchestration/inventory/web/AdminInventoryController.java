@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 @RequestMapping("/api/v1/admin/inventory/{itemId}")
 @Tag(name = "Inventory administration")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 class AdminInventoryController {
 
   /** An Integer, so that a missing capacity is refused instead of read as 0. */

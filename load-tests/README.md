@@ -34,7 +34,7 @@ Reports are written to `load-tests/target/gatling/`. Options (system properties)
 | `baseUrl` | `http://localhost:8001` | The booking service; use the gateway's address (`:8000`) with `-Dtoken=` and a real identity provider to include the edge |
 | `scale` | `1` | Multiplies the number of users. `-Dscale=0.05` runs a scenario at 5 % on a laptop (try it first) |
 | `itemId` | `load-test-item` | The item to book |
-| `token` | none | A fixed bearer token; otherwise each user signs its own token with the dev key |
+| `token` | none | A fixed bearer token of a `PARTNER` (for example the `partner-demo` client of `infrastructure/keycloak`), which books for each virtual user by `userId`; otherwise each user signs its own token with the dev key. Through the gateway, raise `gateway.rate-limits.user` for the run: the partner is one subject |
 | `devKey` | `../target/dev-idp/private.pem` | The dev signing key |
 
 10,000 concurrent users need a load generator of their own (several cores) and a system sized like

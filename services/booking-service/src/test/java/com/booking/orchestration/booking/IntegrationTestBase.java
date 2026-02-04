@@ -30,7 +30,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
-/** The whole service on a real Postgres, with a stand-in identity provider and inventory. */
+/**
+ * The whole service on a real Postgres, with stand-ins for the identity provider, inventory and
+ * payments.
+ */
 @SpringBootTest(
     properties = {
       "booking.expiry.interval=PT1H",
@@ -45,11 +48,14 @@ abstract class IntegrationTestBase {
   static final TestIdentityProvider IDP = new TestIdentityProvider();
   static final WireMockServer INVENTORY =
       new WireMockServer(WireMockConfiguration.options().dynamicPort());
+  static final WireMockServer PAYMENT =
+      new WireMockServer(WireMockConfiguration.options().dynamicPort());
 
   static {
     POSTGRES.start();
     IDP.start();
     INVENTORY.start();
+    PAYMENT.start();
   }
 
   @ServiceConnection
@@ -65,6 +71,7 @@ abstract class IntegrationTestBase {
     registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", IDP::jwksUri);
     registry.add("JWT_ISSUER", () -> TestIdentityProvider.ISSUER);
     registry.add("booking.inventory.base-url", INVENTORY::baseUrl);
+    registry.add("booking.payment.base-url", PAYMENT::baseUrl);
   }
 
   @Autowired MockMvc http;
@@ -79,6 +86,7 @@ abstract class IntegrationTestBase {
     INVENTORY.resetAll();
     stubReserve(Instant.now().plusSeconds(600));
     INVENTORY.stubFor(post(urlPathMatching(".*/release")).willReturn(aResponse().withStatus(204)));
+    PAYMENT.resetAll();
   }
 
   static void stubReserve(Instant expiresAt) {

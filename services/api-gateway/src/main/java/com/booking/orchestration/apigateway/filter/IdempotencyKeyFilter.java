@@ -37,9 +37,10 @@ class IdempotencyKeyFilter implements WebFilter {
     }
     return WebhookRequests.MATCHER
         .matches(exchange)
+        .zipWith(AuthRequests.MATCHER.matches(exchange))
         .flatMap(
-            webhook ->
-                webhook.isMatch()
+            exempt ->
+                exempt.getT1().isMatch() || exempt.getT2().isMatch()
                     ? chain.filter(exchange)
                     : errors.write(
                         exchange,

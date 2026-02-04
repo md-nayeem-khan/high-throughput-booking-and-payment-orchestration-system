@@ -11,6 +11,7 @@ import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,6 +82,7 @@ class DevTokenProfileIT {
     var claims =
         new JWTClaimsSet.Builder()
             .subject(subject)
+            .claim("roles", List.of("USER"))
             .expirationTime(new Date(System.currentTimeMillis() + 60_000))
             .build();
     var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);

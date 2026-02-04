@@ -28,8 +28,9 @@ import static io.gatling.javaapi.core.CoreDsl.details;
  * service; use the gateway's address and a real token with {@code -Dtoken=...} to include it),
  * {@code itemId} (default load-test-item: seed it with scripts/seed-load-test-data.sh), {@code
  * scale} (default 1: multiplies the number of users, so a laptop can run a tenth of a scenario)
- * and {@code token} (a fixed bearer token; otherwise every virtual user signs its own with the
- * local dev key, see {@link DevTokens}).
+ * and {@code token} (a fixed bearer token of a PARTNER, which books for each virtual user by its
+ * userId; otherwise every virtual user signs its own token with the local dev key, see {@link
+ * DevTokens}).
  */
 final class Targets {
 
@@ -55,7 +56,10 @@ final class Targets {
     return http.baseUrl(baseUrl()).acceptHeader("application/json").contentTypeHeader("application/json");
   }
 
-  /** A new user for every journey, so that the per-user hold limit does not decide the result. */
+  /**
+   * A new user for every journey, so that the per-user hold limit does not decide the result. With
+   * a fixed token, a partner books for each of them.
+   */
   private static Iterator<Map<String, Object>> users() {
     var fixed = System.getProperty("token");
     var tokens = fixed == null ? new DevTokens() : null;
@@ -63,9 +67,13 @@ final class Targets {
             (Supplier<Map<String, Object>>)
                 () -> {
                   var user = "load-user-" + UUID.randomUUID();
+                  var itemId = System.getProperty("itemId", "load-test-item");
                   return Map.<String, Object>of(
                       "token", fixed != null ? fixed : tokens.forUser(user),
-                      "itemId", System.getProperty("itemId", "load-test-item"));
+                      "body",
+                      fixed != null
+                          ? "{\"itemId\":\"" + itemId + "\",\"quantity\":1,\"userId\":\"" + user + "\"}"
+                          : "{\"itemId\":\"" + itemId + "\",\"quantity\":1}");
                 })
         .iterator();
   }
@@ -82,7 +90,7 @@ final class Targets {
                 .post("/api/v1/bookings")
                 .header("Authorization", "Bearer #{token}")
                 .header("Idempotency-Key", session -> UUID.randomUUID().toString())
-                .body(io.gatling.javaapi.core.CoreDsl.StringBody("{\"itemId\":\"#{itemId}\",\"quantity\":1}"))
+                .body(io.gatling.javaapi.core.CoreDsl.StringBody("#{body}"))
                 .check(status().is(201))
                 .check(io.gatling.javaapi.core.CoreDsl.jsonPath("$.bookingId").saveAs("bookingId")))
         .pause(Duration.ofMillis(200), Duration.ofSeconds(1))

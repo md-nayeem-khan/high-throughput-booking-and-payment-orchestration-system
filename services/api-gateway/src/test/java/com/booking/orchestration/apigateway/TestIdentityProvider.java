@@ -5,6 +5,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.function.Consumer;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -41,8 +42,17 @@ final class TestIdentityProvider {
     return server.baseUrl() + "/jwks";
   }
 
+  /** The provider itself, for stubbing its token and revocation endpoints. */
+  WireMockServer server() {
+    return server;
+  }
+
   String tokenFor(String user) {
     return token(claims -> claims.subject(user));
+  }
+
+  String tokenFor(String subject, String... roles) {
+    return token(claims -> claims.subject(subject).claim("roles", List.of(roles)));
   }
 
   String token(Consumer<JWTClaimsSet.Builder> customizer) {

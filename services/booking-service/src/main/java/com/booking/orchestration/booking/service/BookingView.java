@@ -14,6 +14,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record BookingView(
     UUID bookingId,
+    String userId,
+    String bookedBy,
     BookingStatus status,
     StatusReason statusReason,
     String itemId,
@@ -44,6 +46,8 @@ public record BookingView(
     var payable = booking.getStatus() == BookingStatus.PENDING_PAYMENT;
     return new BookingView(
         booking.getId(),
+        booking.getUserId(),
+        booking.getCreatedBy(),
         booking.getStatus(),
         booking.getStatusReason(),
         booking.getItemId(),
@@ -65,6 +69,8 @@ public record BookingView(
     return found == null
         ? new BookingView(
             bookingId,
+            userId,
+            bookedBy,
             status,
             statusReason,
             itemId,
@@ -79,6 +85,8 @@ public record BookingView(
             List.of("item"))
         : new BookingView(
             bookingId,
+            userId,
+            bookedBy,
             status,
             statusReason,
             itemId,
