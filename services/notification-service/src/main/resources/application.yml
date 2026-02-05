@@ -3,8 +3,9 @@ spring:
     name: notification-service
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:15432}/notification_db
-    username: notification_user
-    password: notification_pass
+    # Development defaults. Vault's credentials, when it is on, take precedence over these
+    username: ${DB_USERNAME:notification_user}
+    password: ${DB_PASSWORD:notification_pass}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 5

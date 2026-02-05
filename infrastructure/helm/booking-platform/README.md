@@ -51,6 +51,9 @@ the secret `booking-platform` must exist first, with the keys listed in
 | StatefulSets | `postgresql` (one instance, a database and owner per service), `kafka` (KRaft, node id = pod ordinal, `min.insync.replicas` 2 with three brokers), `redis` (append-only file, password) |
 | Deployment `schema-registry` | Stateless; schemas live in Kafka |
 | Job `kafka-topics` | After every install and upgrade: creates the missing topics and their `.DLT` topics |
+| With `mesh.enabled` | Istio sidecars on the services; `PeerAuthentication` STRICT (mTLS only); an `AuthorizationPolicy` per service admitting the service accounts of `allowFrom`; with `mesh.gateway.enabled` a TLS 1.3 `Gateway` and `VirtualService` instead of the Ingress |
+| With `vault.enabled` | The services log in to Vault with their service account and take their database users and secrets from it, not from the Secret ([docs/security.md](../../../docs/security.md#secrets-hashicorp-vault)) |
+| With `encryptedStorageClass.create` | A StorageClass for encrypted volumes, to name in the stores' `storage.storageClassName` |
 
 Who may call whom (`allowFrom`):
 

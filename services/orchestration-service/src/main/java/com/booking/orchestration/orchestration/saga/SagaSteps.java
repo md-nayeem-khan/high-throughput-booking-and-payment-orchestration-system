@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
+import com.booking.orchestration.common.crypto.FieldCipher;
 import com.booking.orchestration.orchestration.client.BookingClient;
 import com.booking.orchestration.orchestration.client.InventoryClient;
 import com.booking.orchestration.orchestration.client.ParticipantRejectedException;
@@ -67,9 +68,10 @@ class SagaSteps {
   private final InventoryClient inventory;
   private final BookingClient bookings;
   private final CompensationGuard guard;
+  private final FieldCipher cipher;
 
   Outcome authorize(SagaInstance saga) {
-    var token = saga.text("paymentToken");
+    var token = SagaSecrets.open(cipher, saga, "paymentToken");
     if (token == null) {
       // Only after the payment was authorized is the token dropped, so this is a saga gone wrong
       return new Outcome(Kind.REJECTED, "no payment token", null, Map.of());

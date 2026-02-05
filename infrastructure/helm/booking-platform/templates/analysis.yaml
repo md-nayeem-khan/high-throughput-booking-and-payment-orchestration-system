@@ -28,8 +28,17 @@ spec:
                 labels:
                   app.kubernetes.io/name: smoke-test
                   app.kubernetes.io/part-of: booking-platform
+                  {{- if $.Values.mesh.enabled }}
+                  sidecar.istio.io/inject: "true"
+                {{- end }}
+                {{- if $.Values.mesh.enabled }}
+                annotations:
+                  # In the mesh it calls with mTLS; a native sidecar ends with the test, so the Job completes
+                  sidecar.istio.io/nativeSidecar: "true"
+                {{- end }}
               spec:
                 restartPolicy: Never
+                serviceAccountName: smoke-test
                 automountServiceAccountToken: false
                 enableServiceLinks: false
                 securityContext:
@@ -77,6 +86,15 @@ spec:
                         memory: 64Mi
 {{- end }}
 {{- end }}
+---
+# The smoke test's identity (in the mesh, the only one besides the callers the services accept)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smoke-test
+  labels:
+    {{- include "bp.labels" (dict "root" . "name" "smoke-test") | nindent 4 }}
+automountServiceAccountToken: false
 {{- if $ro.analysis.prometheusAddress }}
 ---
 # After the switch: the share of 5xx responses of the service. Above the limit twice, the rollout is

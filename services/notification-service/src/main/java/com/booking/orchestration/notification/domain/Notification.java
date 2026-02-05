@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -46,6 +47,8 @@ public class Notification {
   @Column(nullable = false, updatable = false)
   private Channel channel;
 
+  /** Encrypted in the database: personal data. */
+  @Convert(converter = EncryptedRecipient.class)
   @Column(nullable = false, updatable = false)
   private String recipient;
 

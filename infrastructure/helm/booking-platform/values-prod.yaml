@@ -72,13 +72,37 @@ rollouts:
     # Ten minutes of production traffic decide
     count: 10
 
+# The public entrance is the Istio ingress gateway (TLS 1.3 only, HSTS); the Ingress object is not
+# made, but its host is the gateway's
 ingress:
+  enabled: false
   host: api.booking.example.com
-  tlsSecretName: api-tls
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
+
+# mTLS between every service, and each accepts only its callers
+mesh:
+  enabled: true
+  gateway:
+    enabled: true
+    credentialName: api-tls
+
+# Database users and secrets from Vault (configured with infrastructure/vault/configure.sh)
+vault:
+  enabled: true
+  address: https://vault.vault.svc:8200
+
+# Kafka's and Redis's volumes encrypted with the KMS key
+encryptedStorageClass:
+  create: true
+  parameters:
+    type: gp3
+    encrypted: "true"
+    kmsKeyId: alias/booking-platform-data
 
 networkPolicy:
+  # The Istio ingress gateway reaches the API gateway
+  ingressControllerNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: istio-system
   egress:
     extraRules:
       - to:
@@ -107,6 +131,7 @@ kafka:
   replicas: 3
   storage:
     size: 200Gi
+    storageClassName: encrypted
   heapOpts: "-Xms4g -Xmx4g"
   resources:
     requests:
@@ -123,6 +148,7 @@ schemaRegistry:
 redis:
   storage:
     size: 10Gi
+    storageClassName: encrypted
   resources:
     requests:
       cpu: 500m

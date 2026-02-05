@@ -58,6 +58,10 @@ spec:
     metadata:
       labels:
         {{- include "bp.labels" $ctx | nindent 8 }}
+        {{- if $.Values.mesh.enabled }}
+        # Outside the mesh: clients speak the store's own protocol (docs/security.md)
+        sidecar.istio.io/inject: "false"
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       # No service links: names resolve through DNS, and links set variables such as KAFKA_PORT
@@ -192,6 +196,10 @@ spec:
     metadata:
       labels:
         {{- include "bp.labels" (dict "root" . "name" "kafka-topics") | nindent 8 }}
+        {{- if $.Values.mesh.enabled }}
+        # Outside the mesh: clients speak the store's own protocol (docs/security.md)
+        sidecar.istio.io/inject: "false"
+        {{- end }}
     spec:
       restartPolicy: OnFailure
       automountServiceAccountToken: false

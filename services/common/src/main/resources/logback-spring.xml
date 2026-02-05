@@ -8,6 +8,11 @@
     and the saved searches of Kibana take over (infrastructure/elk).
 -->
 <configuration>
+  <conversionRule conversionWord="maskedMsg"
+                  converterClass="com.booking.orchestration.common.logging.MaskedMessageConverter"/>
+  <!-- Spring Boot's console pattern, with the message masked; before defaults.xml, which keeps it -->
+  <property name="CONSOLE_LOG_PATTERN"
+            value="${CONSOLE_LOG_PATTERN:-%clr(%d{${LOG_DATEFORMAT_PATTERN:-yyyy-MM-dd'T'HH:mm:ss.SSSXXX}}){faint} %clr(${LOG_LEVEL_PATTERN:-%5p}) %clr(${PID:- }){magenta} %clr(---){faint} %clr(%applicationName[%15.15t]){faint} %clr(${LOG_CORRELATION_PATTERN:-}){faint}%clr(%-40.40logger{39}){cyan} %clr(:){faint} %maskedMsg%n${LOG_EXCEPTION_CONVERSION_WORD:-%wEx}}"/>
   <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
 
   <springProperty scope="context" name="service" source="spring.application.name" defaultValue="unknown"/>
@@ -25,6 +30,9 @@
     <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
       <encoder class="net.logstash.logback.encoder.LogstashEncoder">
         <customFields>{"service":"${service}"}</customFields>
+        <jsonGeneratorDecorator class="net.logstash.logback.mask.MaskingJsonGeneratorDecorator">
+          <valueMasker class="com.booking.orchestration.common.logging.SensitiveValueMasker"/>
+        </jsonGeneratorDecorator>
         <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
           <maxDepthPerThrowable>30</maxDepthPerThrowable>
           <rootCauseFirst>true</rootCauseFirst>
@@ -43,6 +51,9 @@
       <keepAliveDuration>5 minutes</keepAliveDuration>
       <encoder class="net.logstash.logback.encoder.LogstashEncoder">
         <customFields>{"service":"${service}"}</customFields>
+        <jsonGeneratorDecorator class="net.logstash.logback.mask.MaskingJsonGeneratorDecorator">
+          <valueMasker class="com.booking.orchestration.common.logging.SensitiveValueMasker"/>
+        </jsonGeneratorDecorator>
         <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
           <maxDepthPerThrowable>30</maxDepthPerThrowable>
           <rootCauseFirst>true</rootCauseFirst>

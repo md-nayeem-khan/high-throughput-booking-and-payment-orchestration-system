@@ -1,1 +1,2 @@
-org.springframework.boot.env.EnvironmentPostProcessor=com.booking.orchestration.common.config.PlatformDefaults
+org.springframework.boot.env.EnvironmentPostProcessor=com.booking.orchestration.common.config.PlatformDefaults,\
+com.booking.orchestration.common.vault.VaultDefaults

@@ -92,6 +92,21 @@
       <groupId>net.logstash.logback</groupId>
       <artifactId>logstash-logback-encoder</artifactId>
     </dependency>
+    <!-- Secrets from HashiCorp Vault, database credentials it creates and rotates. Off unless
+         SPRING_CLOUD_VAULT_ENABLED=true (see vault.VaultDefaults) -->
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-vault-config</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-vault-config-databases</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.zaxxer</groupId>
+      <artifactId>HikariCP</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- Distributed tracing: spans in the OpenTelemetry model, sent to Jaeger over OTLP -->
     <dependency>
       <groupId>io.micrometer</groupId>
@@ -147,6 +162,11 @@
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>postgresql</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>vault</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

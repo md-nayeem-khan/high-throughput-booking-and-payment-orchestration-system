@@ -7,6 +7,7 @@ import java.util.function.Function;
 
 import org.springframework.stereotype.Component;
 
+import com.booking.orchestration.common.crypto.FieldCipher;
 import com.booking.orchestration.common.events.EventOutbox;
 import com.booking.orchestration.common.events.EventTopics;
 import com.booking.orchestration.events.NotificationRequested;
@@ -28,6 +29,7 @@ class SagaEvents {
 
   private final EventOutbox outbox;
   private final SagaStepRepository steps;
+  private final FieldCipher cipher;
 
   void confirmed(SagaInstance saga, Instant now) {
     publish(saga, "BookingConfirmed", null, now);
@@ -55,8 +57,8 @@ class SagaEvents {
             .setQuantity(number(saga, "quantity", Number::intValue))
             .setAmountMinor(number(saga, "amountMinor", Number::longValue))
             .setCurrency(saga.text("currency"))
-            .setEmail(saga.text("email"))
-            .setPhone(saga.text("phone"))
+            .setEmail(SagaSecrets.open(cipher, saga, "email"))
+            .setPhone(SagaSecrets.open(cipher, saga, "phone"))
             .setReason(reason)
             .build();
     outbox.append(

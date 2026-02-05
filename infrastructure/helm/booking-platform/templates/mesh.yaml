@@ -1,0 +1,123 @@
+{{- if .Values.mesh.enabled }}
+{{- $mesh := .Values.mesh }}
+{{- $ns := .Release.Namespace }}
+{{- $ctx := dict "root" . "name" "booking-platform" }}
+# Inside the namespace, the sidecars accept only mutual TLS: every connection is encrypted and both
+# ends prove which service account they run as
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+spec:
+  mtls:
+    mode: STRICT
+{{- range $name, $_ := .Values.services }}
+{{- $svc := include "bp.serviceValues" (dict "root" $ "name" $name) | fromYaml }}
+{{- if $svc.enabled }}
+---
+# {{ $name }} answers only the services that call it (by their mTLS identity); everything else is
+# refused by its sidecar. Health probes go through the sidecar's agent and are not affected.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "bp.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  action: ALLOW
+  rules:
+    {{- $callers := list }}
+    {{- range $svc.allowFrom }}
+    {{- $callers = append $callers (printf "cluster.local/ns/%s/sa/%s" $ns .) }}
+    {{- end }}
+    {{- if eq $name "api-gateway" }}
+    {{- $callers = concat $callers (list $mesh.ingressGatewayPrincipal $mesh.ingressControllerPrincipal) }}
+    {{- end }}
+    {{- if $callers }}
+    - from:
+        - source:
+            principals:
+              {{- toYaml $callers | nindent 14 }}
+      to:
+        - operation:
+            ports: [{{ $svc.port | quote }}]
+    {{- end }}
+    {{- if $.Values.rollouts.enabled }}
+    # The blue-green smoke test
+    - from:
+        - source:
+            principals: [{{ printf "cluster.local/ns/%s/sa/smoke-test" $ns | quote }}]
+      to:
+        - operation:
+            ports: [{{ $svc.port | quote }}{{ with $svc.managementPort }}, {{ . | quote }}{{ end }}]
+    {{- end }}
+    {{- if not (or $callers $.Values.rollouts.enabled) }}
+    # Nobody calls it: a rule nothing matches refuses every request
+    - from:
+        - source:
+            principals: ["nobody"]
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- if $mesh.gateway.enabled }}
+{{- $gateway := index .Values.services "api-gateway" }}
+---
+# The public entrance, instead of the Ingress: HTTPS with TLS 1.3 only, plain HTTP redirected
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: api-gateway
+  labels:
+    {{- include "bp.labels" (dict "root" . "name" "api-gateway") | nindent 4 }}
+spec:
+  selector:
+    {{- toYaml $mesh.gateway.selector | nindent 4 }}
+  servers:
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - {{ .Values.ingress.host | quote }}
+      tls:
+        mode: SIMPLE
+        credentialName: {{ $mesh.gateway.credentialName }}
+        minProtocolVersion: {{ $mesh.gateway.minProtocolVersion }}
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - {{ .Values.ingress.host | quote }}
+      tls:
+        httpsRedirect: true
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: api-gateway
+  labels:
+    {{- include "bp.labels" (dict "root" . "name" "api-gateway") | nindent 4 }}
+spec:
+  hosts:
+    - {{ .Values.ingress.host | quote }}
+  gateways:
+    - api-gateway
+  http:
+    - route:
+        - destination:
+            host: api-gateway
+            port:
+              number: {{ $gateway.port }}
+      headers:
+        response:
+          set:
+            # Browsers keep to HTTPS for a year
+            Strict-Transport-Security: max-age=31536000; includeSubDomains
+{{- end }}
+{{- end }}

@@ -126,6 +126,8 @@ Compose starts them in dependency order: the databases, Kafka, the Schema Regist
 
 **Infrastructure** is single-node, and its host ports avoid the usual defaults so it can run beside other projects: PostgreSQL 15432, Kafka 19092, Redis 16379, Schema Registry 18081, [Prometheus](http://localhost:19090) 19090, [Grafana](http://localhost:13000) 13000 (`admin`/`admin`), [Jaeger](http://localhost:26686) 26686, OTLP 14317/14318, and with `--profile elk` Elasticsearch 19200, Logstash 15000 and [Kibana](http://localhost:15601) 15601. To change them, see [.env.example](.env.example). All credentials are for local development only. `docker compose down -v` also deletes the data.
 
+**Vault** (opt-in). `docker compose -f docker-compose.yml -f docker-compose.vault.yml --profile apps up -d --build` adds HashiCorp Vault (UI on `localhost:18200`, token `dev-root`): each service then gets a database user from Vault that lives an hour and reads its secrets from it, and every access lands in Vault's audit log ([docs/security.md](docs/security.md#secrets-hashicorp-vault)).
+
 **Kafka and Redis clusters** (opt-in). [docker-compose.cluster.yml](docker-compose.cluster.yml) is for behaviour a single node cannot show, such as broker loss and failover. It needs about 2 GB of memory for Docker on top of anything else running, and can run beside the single-node stack.
 
 ```bash
@@ -215,7 +217,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
 | [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts, tracing, structured logs and the ELK stack |
-| [Security](docs/security.md) | OAuth2/OIDC with Keycloak, token lifetimes and refresh, the roles and where they are checked |
+| [Security](docs/security.md) | OAuth2/OIDC with Keycloak, the roles and where they are checked; TLS 1.3 and Istio mTLS; field encryption and encrypted volumes; masking in logs; Vault with short-lived database users and an audit log |
 | [Deployment](docs/deployment.md) | The CI/CD pipeline, blue-green releases with Argo Rollouts, rollback, and what the environments need |
 | [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
 | [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |

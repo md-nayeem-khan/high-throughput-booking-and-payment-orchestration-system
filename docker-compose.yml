@@ -28,6 +28,10 @@ x-service: &service
     INVENTORY_SERVICE_URI: http://inventory-service:8002
     PAYMENT_SERVICE_URI: http://payment-service:8003
     ORCHESTRATION_SERVICE_URI: http://orchestration-service:8004
+    # Personal data and payment tokens are encrypted in the databases (docs/security.md). A fixed
+    # development key; with Vault (docker-compose.vault.yml) new data is sealed with Vault's key v1.
+    PLATFORM_ENCRYPTION_KEYS_DEV: ZGV2LW9ubHktZmllbGQtZW5jcnlwdGlvbi1rZXktMzI=
+    PLATFORM_ENCRYPTION_ACTIVE_KEY: dev
   volumes:
     - ./target/dev-idp:/dev-idp:ro
   deploy:
@@ -295,8 +299,8 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/booking_db
-      SPRING_DATASOURCE_USERNAME: booking_user
-      SPRING_DATASOURCE_PASSWORD: booking_pass
+      DB_USERNAME: booking_user
+      DB_PASSWORD: booking_pass
       SERVER_PORT: 8001
     ports:
       - "127.0.0.1:8001:8001"
@@ -328,8 +332,8 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
-      SPRING_DATASOURCE_USERNAME: inventory_user
-      SPRING_DATASOURCE_PASSWORD: inventory_pass
+      DB_USERNAME: inventory_user
+      DB_PASSWORD: inventory_pass
       SERVER_PORT: 8002
     ports:
       - "127.0.0.1:8002:8002"
@@ -361,8 +365,8 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
-      SPRING_DATASOURCE_USERNAME: payment_user
-      SPRING_DATASOURCE_PASSWORD: payment_pass
+      DB_USERNAME: payment_user
+      DB_PASSWORD: payment_pass
       SERVER_PORT: 8003
     ports:
       - "127.0.0.1:8003:8003"
@@ -394,8 +398,8 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/saga_db
-      SPRING_DATASOURCE_USERNAME: saga_user
-      SPRING_DATASOURCE_PASSWORD: saga_pass
+      DB_USERNAME: saga_user
+      DB_PASSWORD: saga_pass
       SERVER_PORT: 8004
     ports:
       - "127.0.0.1:8004:8004"
@@ -425,8 +429,8 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
-      SPRING_DATASOURCE_USERNAME: notification_user
-      SPRING_DATASOURCE_PASSWORD: notification_pass
+      DB_USERNAME: notification_user
+      DB_PASSWORD: notification_pass
       SERVER_PORT: 8005
     ports:
       - "127.0.0.1:8005:8005"

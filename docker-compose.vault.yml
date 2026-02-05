@@ -1,0 +1,99 @@
+# HashiCorp Vault for the platform (issue #25), on top of docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.vault.yml --profile apps up -d --build
+#
+# Vault runs in development mode (in memory, unsealed, root token "dev-root"; UI and API on
+# localhost:18200). vault-setup configures it with infrastructure/vault/configure.sh. Then each
+# service logs in with its own token, gets a database user from Vault that lives an hour and is
+# renewed or replaced before it expires, and reads its secrets (the field-encryption key) from the
+# KV store. Every access is in the audit log:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.vault.yml exec vault cat /vault/logs/audit.log
+name: booking-platform
+
+x-vault-env: &vault-env
+  SPRING_CLOUD_VAULT_ENABLED: "true"
+  SPRING_CONFIG_IMPORT: vault://
+  SPRING_CLOUD_VAULT_URI: http://vault:8200
+  SPRING_CLOUD_VAULT_AUTHENTICATION: TOKEN
+  SPRING_CLOUD_VAULT_FAIL_FAST: "true"
+  SPRING_CLOUD_VAULT_KV_ENABLED: "true"
+  SPRING_CLOUD_VAULT_KV_BACKEND: secret
+  SPRING_CLOUD_VAULT_DATABASE_ENABLED: "true"
+  SPRING_CLOUD_VAULT_DATABASE_BACKEND: database
+  # Data sealed with the development key stays readable; new data uses Vault's key
+  PLATFORM_ENCRYPTION_ACTIVE_KEY: v1
+
+x-vault-dependency: &vault-dependency
+  vault-setup:
+    condition: service_completed_successfully
+
+services:
+  vault:
+    image: hashicorp/vault:1.15.6
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: dev-root
+    cap_add: [IPC_LOCK]
+    ports:
+      - "127.0.0.1:${VAULT_PORT:-18200}:8200"
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  vault-setup:
+    image: hashicorp/vault:1.15.6
+    entrypoint: ["sh", "/configure.sh"]
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: dev-root
+      VAULT_AUDIT_FILE: /vault/logs/audit.log
+      POSTGRES_URL: postgres:5432/postgres
+      POSTGRES_ADMIN: postgres
+      POSTGRES_ADMIN_PASSWORD: postgres
+      DEV_TOKENS: "true"
+      FIELD_ENCRYPTION_KEY: dmF1bHQtZmllbGQtZW5jcnlwdGlvbi1rZXktdjEtMzI=
+    volumes:
+      - ./infrastructure/vault/configure.sh:/configure.sh:ro
+    depends_on:
+      vault:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  booking-service:
+    environment:
+      <<: *vault-env
+      SPRING_CLOUD_VAULT_TOKEN: booking-service-dev-token
+      SPRING_CLOUD_VAULT_DATABASE_ROLE: booking-service
+    depends_on: *vault-dependency
+
+  inventory-service:
+    environment:
+      <<: *vault-env
+      SPRING_CLOUD_VAULT_TOKEN: inventory-service-dev-token
+      SPRING_CLOUD_VAULT_DATABASE_ROLE: inventory-service
+    depends_on: *vault-dependency
+
+  payment-service:
+    environment:
+      <<: *vault-env
+      SPRING_CLOUD_VAULT_TOKEN: payment-service-dev-token
+      SPRING_CLOUD_VAULT_DATABASE_ROLE: payment-service
+    depends_on: *vault-dependency
+
+  orchestration-service:
+    environment:
+      <<: *vault-env
+      SPRING_CLOUD_VAULT_TOKEN: orchestration-service-dev-token
+      SPRING_CLOUD_VAULT_DATABASE_ROLE: orchestration-service
+    depends_on: *vault-dependency
+
+  notification-service:
+    environment:
+      <<: *vault-env
+      SPRING_CLOUD_VAULT_TOKEN: notification-service-dev-token
+      SPRING_CLOUD_VAULT_DATABASE_ROLE: notification-service
+    depends_on: *vault-dependency

@@ -6,3 +6,5 @@ com.booking.orchestration.common.tracing.PlatformTracingAutoConfiguration
 com.booking.orchestration.common.events.PlatformEventsAutoConfiguration
 com.booking.orchestration.common.events.PlatformEventConsumerAutoConfiguration
 com.booking.orchestration.common.jobs.PlatformJobsAutoConfiguration
+com.booking.orchestration.common.crypto.PlatformCryptoAutoConfiguration
+com.booking.orchestration.common.vault.PlatformVaultAutoConfiguration

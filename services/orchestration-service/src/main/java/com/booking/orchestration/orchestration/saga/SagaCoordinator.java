@@ -14,6 +14,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.booking.orchestration.common.crypto.FieldCipher;
 import com.booking.orchestration.orchestration.config.SagaProperties;
 import com.booking.orchestration.orchestration.domain.SagaInstance;
 import com.booking.orchestration.orchestration.domain.SagaInstanceRepository;
@@ -53,6 +54,7 @@ public class SagaCoordinator {
   private final TransactionTemplate tx;
   private final Clock clock;
   private final SagaMetrics metrics;
+  private final FieldCipher cipher;
 
   /** A saga that was claimed to run one step: its data and the record of the attempt. */
   private record Claim(SagaInstance saga, SagaStatus status, UUID stepId) {}
@@ -75,12 +77,13 @@ public class SagaCoordinator {
     payload.put("quantity", command.quantity());
     payload.put("amountMinor", command.amountMinor());
     payload.put("currency", command.currency());
-    payload.put("paymentToken", command.paymentToken());
+    // Encrypted at rest; the token is dropped altogether once the payment is authorized
+    payload.put("paymentToken", SagaSecrets.seal(cipher, "paymentToken", command.paymentToken()));
     if (command.email() != null) {
-      payload.put("email", command.email());
+      payload.put("email", SagaSecrets.seal(cipher, "email", command.email()));
     }
     if (command.phone() != null) {
-      payload.put("phone", command.phone());
+      payload.put("phone", SagaSecrets.seal(cipher, "phone", command.phone()));
     }
     try {
       return inTx(

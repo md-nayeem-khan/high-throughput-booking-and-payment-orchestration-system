@@ -91,4 +91,30 @@ class JsonLoggingIT {
 
     assertThat(lineWith(output, "Plain line")).doesNotStartWith("{");
   }
+
+  @Test
+  void masksPersonalDataAndCardNumbersInEveryValue(CapturedOutput output) throws Exception {
+    LoggerFactory.getLogger("demo.Orders")
+        .info(
+            "Mail to alice@example.com, card 4111 1111 1111 1111, call +44 20 7946 0958 {}",
+            net.logstash.logback.argument.StructuredArguments.keyValue("email", "bob@example.org"));
+
+    var line = lineWith(output, "Mail to");
+    var event = json.readTree(line);
+    assertThat(event.path("message").asText())
+        .startsWith("Mail to ***@example.com, card ****1111, call +***58");
+    assertThat(event.path("email").asText()).isEqualTo("****");
+    assertThat(line).doesNotContain("alice@", "4111 1111", "7946", "bob@");
+  }
+
+  @Test
+  void masksTheTextFormatToo(CapturedOutput output) {
+    configure();
+
+    LoggerFactory.getLogger("demo.Orders").info("Plain mail to carol@example.com");
+
+    assertThat(lineWith(output, "Plain mail to"))
+        .contains("***@example.com")
+        .doesNotContain("carol");
+  }
 }

@@ -3,8 +3,9 @@ spring:
     name: inventory-service
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:15432}/inventory_db
-    username: inventory_user
-    password: inventory_pass
+    # Development defaults. Vault's credentials, when it is on, take precedence over these
+    username: ${DB_USERNAME:inventory_user}
+    password: ${DB_PASSWORD:inventory_pass}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10

@@ -4,6 +4,8 @@
 {{- $ctx := dict "root" $ "name" $name }}
 {{- $probePort := ternary "management" "http" (hasKey $svc "managementPort") }}
 {{- $ro := $.Values.rollouts }}
+{{- $vault := $.Values.vault }}
+{{- $useVault := and $vault.enabled (or $svc.database (has "vault" $svc.uses)) }}
 ---
 {{- if $ro.enabled }}
 # Blue-green (Argo Rollouts): the new version starts beside the running one, behind
@@ -56,6 +58,10 @@ spec:
     metadata:
       labels:
         {{- include "bp.labels" $ctx | nindent 8 }}
+        {{- if $.Values.mesh.enabled }}
+        # An Envoy sidecar: mutual TLS to and from every other pod of the mesh
+        sidecar.istio.io/inject: "true"
+        {{- end }}
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: /actuator/prometheus
@@ -67,8 +73,13 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ $name }}
+      {{- if $useVault }}
+      # The token is how the service logs in to Vault (Kubernetes auth); it may do nothing else
+      automountServiceAccountToken: true
+      {{- else }}
       # The services do not talk to the Kubernetes API
       automountServiceAccountToken: false
+      {{- end }}
       # No service links: names resolve through DNS, and links set variables such as KAFKA_PORT
       # that the images read as their own settings
       enableServiceLinks: false
@@ -125,13 +136,54 @@ spec:
             {{- with $svc.database }}
             - name: SPRING_DATASOURCE_URL
               value: {{ include "bp.jdbcUrl" (dict "root" $ "database" .) | quote }}
-            - name: SPRING_DATASOURCE_USERNAME
+            {{- if not $useVault }}
+            # The owner's password. With Vault the service gets a short-lived user from Vault instead
+            - name: DB_USERNAME
               value: {{ printf "%s_user" . | quote }}
-            - name: SPRING_DATASOURCE_PASSWORD
+            - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "bp.secretName" $ }}
                   key: {{ printf "%s-db-password" . }}
+            {{- end }}
+            {{- end }}
+            {{- if $useVault }}
+            # Secrets from Vault (docs/security.md): logs in with the service account, reads its KV
+            # secrets and, with a database, a user that Vault renews and replaces before it expires
+            - name: SPRING_CLOUD_VAULT_ENABLED
+              value: "true"
+            - name: SPRING_CONFIG_IMPORT
+              value: vault://
+            - name: SPRING_CLOUD_VAULT_URI
+              value: {{ $vault.address | quote }}
+            - name: SPRING_CLOUD_VAULT_AUTHENTICATION
+              value: KUBERNETES
+            - name: SPRING_CLOUD_VAULT_KUBERNETES_ROLE
+              value: {{ $name | quote }}
+            - name: SPRING_CLOUD_VAULT_KUBERNETES_KUBERNETES_PATH
+              value: {{ $vault.kubernetesAuthPath | quote }}
+            - name: SPRING_CLOUD_VAULT_FAIL_FAST
+              value: "true"
+            - name: SPRING_CLOUD_VAULT_KV_ENABLED
+              value: "true"
+            - name: SPRING_CLOUD_VAULT_KV_BACKEND
+              value: {{ $vault.kvBackend | quote }}
+            {{- if $svc.database }}
+            - name: SPRING_CLOUD_VAULT_DATABASE_ENABLED
+              value: "true"
+            - name: SPRING_CLOUD_VAULT_DATABASE_BACKEND
+              value: {{ $vault.databaseBackend | quote }}
+            - name: SPRING_CLOUD_VAULT_DATABASE_ROLE
+              value: {{ $name | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and (has "encryption" $svc.uses) (not $useVault) }}
+            # The key personal data and payment tokens are sealed with (with Vault: from its KV store)
+            - name: PLATFORM_ENCRYPTION_KEYS_V1
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bp.secretName" $ }}
+                  key: field-encryption-key
             {{- end }}
             {{- if has "redis" $svc.uses }}
             - name: SPRING_DATA_REDIS_PASSWORD
@@ -140,6 +192,7 @@ spec:
                   name: {{ include "bp.secretName" $ }}
                   key: redis-password
             {{- end }}
+            {{- if not $useVault }}
             {{- range $env, $key := $svc.secretEnv }}
             - name: {{ $env }}
               valueFrom:
@@ -147,6 +200,7 @@ spec:
                   name: {{ include "bp.secretName" $ }}
                   key: {{ $key }}
                   optional: true
+            {{- end }}
             {{- end }}
             {{- range $env, $value := $svc.env }}
             - name: {{ $env }}

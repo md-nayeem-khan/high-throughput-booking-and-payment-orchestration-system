@@ -153,6 +153,24 @@ spec:
         {{- range $np.egress.externalPorts }}
         - port: {{ . }}
         {{- end }}
+    {{- if $.Values.vault.enabled }}
+    # Vault: secrets and database users
+    - to:
+        - namespaceSelector:
+            {{- toYaml $.Values.vault.namespaceSelector | nindent 12 }}
+      ports:
+        - port: {{ $.Values.vault.port }}
+    {{- end }}
+    {{- if $.Values.mesh.enabled }}
+    # The Istio control plane: certificates and configuration for the sidecars
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15012
+        - port: 15017
+    {{- end }}
     {{- with $np.egress.extraRules }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

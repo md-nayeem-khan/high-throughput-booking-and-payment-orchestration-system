@@ -1,0 +1,17 @@
+{{- if .Values.encryptedStorageClass.create }}
+{{- $sc := .Values.encryptedStorageClass }}
+# Volumes encrypted at rest by the storage provider (docs/security.md). Cluster-wide: install it
+# from one release only.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ $sc.name }}
+  labels:
+    {{- include "bp.labels" (dict "root" . "name" "storage") | nindent 4 }}
+provisioner: {{ $sc.provisioner }}
+parameters:
+  {{- toYaml $sc.parameters | nindent 2 }}
+reclaimPolicy: {{ $sc.reclaimPolicy }}
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+{{- end }}

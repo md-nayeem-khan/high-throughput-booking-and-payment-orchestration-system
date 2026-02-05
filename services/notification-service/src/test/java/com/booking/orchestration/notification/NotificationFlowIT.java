@@ -50,7 +50,8 @@ import io.confluent.kafka.serializers.KafkaAvroSerializer;
       "spring.kafka.consumer.properties.max.poll.interval.ms=60000",
       "platform.events.schema-registry-url=mock://notification-flow",
       "platform.events.consumer.initial-backoff=10ms",
-      "platform.events.consumer.multiplier=1"
+      "platform.events.consumer.multiplier=1",
+      "platform.encryption.keys.it=ZmllbGQtZW5jcnlwdGlvbi10ZXN0LWtleS0zMi1ieXQ="
     })
 class NotificationFlowIT {
 
@@ -202,6 +203,11 @@ class NotificationFlowIT {
                 eventId))
         .isEqualTo(3);
     assertThat(SENT).anyMatch(s -> s.startsWith("u1@example.com|Your booking " + bookingId));
+    // Sent to the address, stored encrypted
+    assertThat(
+            jdbc.queryForList(
+                "SELECT recipient FROM notifications WHERE event_id = ?", String.class, eventId))
+        .allSatisfy(stored -> assertThat(stored).startsWith("enc:it:").doesNotContain("u1@"));
 
     var deadLetter = readOne("notifications.DLT", eventId.toString());
     assertThat(deadLetter).contains("SMS").contains("provider rejects every message");

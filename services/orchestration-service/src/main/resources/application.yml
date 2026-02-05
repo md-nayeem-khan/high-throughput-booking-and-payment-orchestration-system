@@ -3,8 +3,9 @@ spring:
     name: orchestration-service
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:15432}/saga_db
-    username: saga_user
-    password: saga_pass
+    # Development defaults. Vault's credentials, when it is on, take precedence over these
+    username: ${DB_USERNAME:saga_user}
+    password: ${DB_PASSWORD:saga_pass}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10

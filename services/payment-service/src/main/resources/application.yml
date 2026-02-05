@@ -3,8 +3,9 @@ spring:
     name: payment-service
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:15432}/payment_db
-    username: payment_user
-    password: payment_pass
+    # Development defaults. Vault's credentials, when it is on, take precedence over these
+    username: ${DB_USERNAME:payment_user}
+    password: ${DB_PASSWORD:payment_pass}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10

@@ -38,12 +38,19 @@
       <!-- Log the names and keys of the platform's own caches, and the text of Redis failures -->
       <Class name="~com\.booking\.orchestration\.common\.cache\..*"/>
       <Class name="~com\.booking\.orchestration\.common\.idempotency\..*"/>
+      <!-- Vault lease paths and the user names Vault made: no outside input -->
+      <Class name="~com\.booking\.orchestration\.common\.vault\..*"/>
     </Or>
     <Bug pattern="CRLF_INJECTION_LOGS"/>
   </Match>
   <!-- An immutable copy is made on construction, which the analysis cannot see -->
   <Match>
     <Class name="com.booking.orchestration.common.idempotency.StoredResult"/>
+    <Bug pattern="EI_EXPOSE_REP"/>
+  </Match>
+  <!-- An immutable copy is made in the compact constructor -->
+  <Match>
+    <Class name="com.booking.orchestration.common.crypto.PlatformCryptoAutoConfiguration$EncryptionProperties"/>
     <Bug pattern="EI_EXPOSE_REP"/>
   </Match>
   <!-- The container factory is a shared Spring bean, handed out on purpose -->

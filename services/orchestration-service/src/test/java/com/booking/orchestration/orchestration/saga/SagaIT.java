@@ -44,7 +44,9 @@ import com.booking.orchestration.orchestration.domain.SagaStatus;
       "saga.initial-backoff=1ms",
       "saga.backoff-multiplier=1",
       "saga.max-forward-attempts=3",
-      "saga.recovery-interval-ms=3600000"
+      "saga.recovery-interval-ms=3600000",
+      // Personal data and payment tokens are encrypted at rest
+      "platform.encryption.keys.it=ZmllbGQtZW5jcnlwdGlvbi10ZXN0LWtleS0zMi1ieXQ="
     })
 class SagaIT {
 
@@ -295,6 +297,20 @@ class SagaIT {
     var second = start(bookingId);
 
     assertThat(second).isEqualTo(first);
+  }
+
+  @Test
+  void keepsPersonalDataAndTheTokenEncryptedAtRest() {
+    var bookingId = UUID.randomUUID();
+    start(bookingId);
+
+    var stored =
+        jdbc.queryForMap(
+            "SELECT payload ->> 'email' AS email, payload ->> 'paymentToken' AS token"
+                + " FROM saga_instances WHERE booking_id = ?",
+            bookingId);
+    assertThat(stored.get("email").toString()).startsWith("enc:it:").doesNotContain("u1@");
+    assertThat(stored.get("token").toString()).startsWith("enc:it:").doesNotContain("tok_visa");
   }
 
   @Test
