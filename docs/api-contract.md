@@ -130,7 +130,7 @@ Valid only in `PENDING_PAYMENT` **with no payment attempt in flight** (releases 
 
 ### `POST /api/v1/payment-webhooks` — gateway webhooks (not a user API)
 
-HMAC-authenticated ([payment-orchestration.md §7](../architecture/payment-orchestration.md)); JWT-exempt; separate rate-limit class; always `2xx` on accepted-and-deduped, `400` on signature failure, `5xx` only when persistence fails (gateway will redeliver).
+The address given to the payment provider. The gateway forwards it to the Payment Service's `POST /api/v1/payments/webhooks/gateway` (below). HMAC-authenticated ([payment-orchestration.md §7](../architecture/payment-orchestration.md), [pci-dss.md](pci-dss.md#2-webhooks-from-the-provider)); JWT-exempt; separate rate-limit class (`429` beyond it); `200` when the signature holds, `401` when it is missing, wrong or more than 5 minutes old.
 
 ### Internal: inventory holds
 
@@ -147,7 +147,7 @@ Two-phase payment, idempotent per `Idempotency-Key` (stored in Postgres, [ADR-00
 - `POST /api/v1/payments` with `{ "bookingId", "userId", "amountMinor", "currency", "paymentToken" }` · `201` with the payment, `status` `AUTHORIZED` or `DECLINED` (a decline is data) · `202` `AUTH_UNKNOWN` when the gateway gave no usable answer: repeat with the **same** key to ask again · `409 PAYMENT_IN_PROGRESS` if another attempt for the booking is live · `409 INVALID_STATE` if the booking is already paid.
 - `POST /api/v1/payments/{id}/capture` · `200` `CAPTURED` (or `FAILED` if the gateway refused), also when already captured · `202` `CAPTURING` when undecided: repeat with the same key · `409 INVALID_STATE` unless the payment is `AUTHORIZED`.
 - `POST /api/v1/payments/{id}/void` · `200` `VOIDED`, also when already voided · `202` when the gateway has not confirmed: repeat · `409 INVALID_STATE` unless `AUTHORIZED`.
-- `GET /api/v1/payments/{id}` and `GET /api/v1/payments?bookingId=…` · the payment(s) with the history of their gateway calls (`transactions`, with the whitelisted gateway response).
+- `GET /api/v1/payments/{id}` and `GET /api/v1/payments?bookingId=…` · the payment(s) with the history of their gateway calls (`transactions`, with the whitelisted gateway response) and, once authorized, `card: { "brand": "visa", "last4": "4242" }` for display (`null` when the provider did not say). Nothing more of the card is ever received or stored ([pci-dss.md](pci-dss.md)).
 
 - `POST /api/v1/payments/{id}/refund` · `200` `REFUNDED`, also when already refunded · `202` when the gateway has not confirmed: repeat · `409 INVALID_STATE` unless `CAPTURED`. Only the saga's compensation uses it.
 - `POST /api/v1/payments/webhooks/gateway` · the gateway's events; `200` when the `Gateway-Signature` header (`t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`, at most 5 minutes old) is valid, `401` otherwise.

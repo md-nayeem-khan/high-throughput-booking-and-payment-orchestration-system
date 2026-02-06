@@ -40,7 +40,7 @@ public class SimulatedPaymentGateway implements PaymentGateway {
             token != null && token.startsWith("tok_decline")
                 ? new Result(
                     Outcome.DECLINED, null, Map.of("status", "declined", "reason", "card_declined"))
-                : approved("auth_", amountMinor, currency));
+                : withCard(approved("auth_", amountMinor, currency)));
   }
 
   @Override
@@ -78,6 +78,13 @@ public class SimulatedPaymentGateway implements PaymentGateway {
   @Override
   public boolean verifyWebhook(String rawBody, String signatureHeader) {
     return "simulated".equals(signatureHeader);
+  }
+
+  /** Like a provider, it tells which card paid: brand and last four digits only. */
+  private static Result withCard(Result approved) {
+    var payload = new java.util.HashMap<>(approved.payload());
+    payload.put("card", Map.of("brand", "visa", "last4", "4242"));
+    return new Result(approved.outcome(), approved.reference(), payload);
   }
 
   private static Result approved(String prefix, long amountMinor, String currency) {

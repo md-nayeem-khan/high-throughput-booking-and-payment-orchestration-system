@@ -18,6 +18,12 @@ How a change gets from a pull request to production. The pipeline is
 | – | Load test | `load-test-staging` | after 5 | the normal-load simulation, at `LOAD_TEST_SCALE` of its users, misses P99 < 300 ms for creating a booking or 99 % successful requests |
 | 7 | Deploy to production | `deploy-production` | after the load test, **and after a required reviewer approves** | as in staging |
 
+A second workflow, [security.yml](../.github/workflows/security.yml), scans for vulnerabilities: Trivy
+on the libraries, committed secrets and the six images on every pull request and push, and OWASP ZAP
+(a baseline scan of the gateway, active API scans of the services) against the platform in Docker
+Compose on `main`, every Monday and by hand. What fails it, and the external tests it does not
+replace: [pci-dss.md](pci-dss.md#4-security-testing).
+
 Pull requests run stages 1 to 3 and the chart check only. Nothing reaches production without passing
 staging, the load test and a person's approval (the `production` environment's required reviewers).
 

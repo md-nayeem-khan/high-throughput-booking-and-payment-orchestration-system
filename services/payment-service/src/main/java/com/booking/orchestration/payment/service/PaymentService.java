@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.booking.orchestration.payment.domain.CardDisplay;
 import com.booking.orchestration.payment.domain.Payment;
 import com.booking.orchestration.payment.domain.PaymentRepository;
 import com.booking.orchestration.payment.domain.PaymentStatus;
@@ -119,7 +120,8 @@ public class PaymentService {
           var now = clock.instant();
           switch (result.outcome()) {
             case APPROVED -> {
-              payment.authorized(result.reference(), now);
+              payment.authorized(
+                  result.reference(), CardDisplay.from(result.payload()).orElse(null), now);
               events.authorized(payment);
               transaction.succeed(sanitize(result.payload()), now);
             }

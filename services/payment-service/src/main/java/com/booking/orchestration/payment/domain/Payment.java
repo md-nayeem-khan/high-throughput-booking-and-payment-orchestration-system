@@ -54,6 +54,12 @@ public class Payment {
 
   private String gatewayRef;
 
+  /** Brand and last four digits of the card, for display; never more of it */
+  private String cardBrand;
+
+  @Column(name = "card_last4", length = 4)
+  private String cardLast4;
+
   @Version private Long version;
 
   @Column(nullable = false, updatable = false)
@@ -88,11 +94,20 @@ public class Payment {
   }
 
   public boolean authorized(String reference, Instant now) {
+    return authorized(reference, null, now);
+  }
+
+  /** As {@link #authorized(String, Instant)}, keeping what may be shown of the card, if known. */
+  public boolean authorized(String reference, CardDisplay card, Instant now) {
     if (status == PaymentStatus.AUTHORIZED) {
       return false;
     }
     requireStatus(PaymentStatus.AUTHORIZING, "authorized");
     gatewayRef = reference;
+    if (card != null) {
+      cardBrand = card.brand();
+      cardLast4 = card.last4();
+    }
     moveTo(PaymentStatus.AUTHORIZED, now);
     return true;
   }

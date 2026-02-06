@@ -44,6 +44,9 @@ spring:
           predicates:
             - Path=/api/v1/payment-webhooks
             - Method=POST
+          filters:
+            # The public address providers are given; the Payment Service's own path is internal
+            - SetPath=/api/v1/payments/webhooks/gateway
         # Sagas, for administrators: look one up, or compensate it by hand. Starting one is internal
         - id: saga-administration
           uri: lb://orchestration-service

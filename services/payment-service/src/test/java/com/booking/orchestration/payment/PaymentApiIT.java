@@ -65,6 +65,9 @@ class PaymentApiIT {
         authorize(UUID.randomUUID().toString(), bookingId, "tok_ok")
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.status").value("AUTHORIZED"))
+            // What may be shown of the card; the card number never reaches the service
+            .andExpect(jsonPath("$.card.brand").value("visa"))
+            .andExpect(jsonPath("$.card.last4").value("4242"))
             .andReturn();
     return UUID.fromString(
         json.readTree(result.getResponse().getContentAsString()).path("paymentId").asText());

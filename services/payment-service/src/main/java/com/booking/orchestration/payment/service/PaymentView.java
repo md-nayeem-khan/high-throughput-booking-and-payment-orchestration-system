@@ -19,11 +19,15 @@ public record PaymentView(
     Money amount,
     PaymentStatus status,
     String gatewayRef,
+    Card card,
     List<Transaction> transactions,
     Instant createdAt,
     Instant updatedAt) {
 
   public record Money(long amountMinor, String currency) {}
+
+  /** The card's brand and last four digits; null when the provider did not say. */
+  public record Card(String brand, String last4) {}
 
   public record Transaction(
       TransactionType type,
@@ -60,6 +64,9 @@ public record PaymentView(
         new Money(payment.getAmountMinor(), payment.getCurrency()),
         payment.getStatus(),
         payment.getGatewayRef(),
+        payment.getCardLast4() == null
+            ? null
+            : new Card(payment.getCardBrand(), payment.getCardLast4()),
         transactions.stream().map(Transaction::of).toList(),
         payment.getCreatedAt(),
         payment.getUpdatedAt());

@@ -57,7 +57,10 @@ class VaultDatabaseCredentialsIT {
     vault(
         "write database/roles/app db_name=test default_ttl=6s max_ttl=12s"
             + " creation_statements=\"CREATE ROLE \\\"{{name}}\\\" WITH LOGIN PASSWORD '{{password}}'"
-            + " VALID UNTIL '{{expiration}}';\"");
+            + " VALID UNTIL '{{expiration}}';\""
+            // As infrastructure/vault/configure.sh: end the user's sessions, then drop it
+            + " revocation_statements=\"SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            + " WHERE usename = '{{name}}'; DROP ROLE IF EXISTS \\\"{{name}}\\\";\"");
   }
 
   @AfterAll
@@ -89,6 +92,8 @@ class VaultDatabaseCredentialsIT {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .pollInterval(Duration.ofMillis(500))
+          // A connection of the old user may end under a query when Vault revokes it
+          .ignoreExceptions()
           .untilAsserted(
               () -> {
                 users.add(currentUser(jdbc));

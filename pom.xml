@@ -55,7 +55,21 @@
     <lombok.version>1.18.30</lombok.version>
     <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
     <mapstruct.version>1.5.5.Final</mapstruct.version>
-    <guava.version>33.0.0-jre</guava.version>
+    <guava.version>33.8.0-jre</guava.version>
+
+    <!-- Security patches over Spring Boot 3.2's versions, same release lines (issue #26; Trivy) -->
+    <netty.version>4.1.142.Final</netty.version>
+    <jackson.version>2.18.13</jackson.version>
+    <tomcat.version>10.1.63</tomcat.version>
+    <postgresql.version>42.7.15</postgresql.version>
+    <snappy.version>1.1.10.13</snappy.version>
+    <!-- org.lz4:lz4-java moved to at.yawk.lz4; Kafka still asks for the old name -->
+    <lz4.version>1.11.4</lz4.version>
+    <!-- Spring Boot 3.2's Kafka clients, repeated only to exclude the old lz4 -->
+    <kafka.version>3.6.2</kafka.version>
+    <bouncycastle.version>1.87</bouncycastle.version>
+    <httpclient5.version>5.6.6</httpclient5.version>
+    <httpcore5.version>5.4.4</httpcore5.version>
 
     <!-- Plugins -->
     <maven-compiler-plugin.version>3.12.1</maven-compiler-plugin.version>
@@ -86,6 +100,84 @@
         <version>${testcontainers.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+
+      <!-- Security patches (see the properties): imported before Spring Boot's list, so they win -->
+      <dependency>
+        <groupId>io.netty</groupId>
+        <artifactId>netty-bom</artifactId>
+        <version>${netty.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-core</artifactId>
+        <version>${tomcat.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-el</artifactId>
+        <version>${tomcat.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-websocket</artifactId>
+        <version>${tomcat.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgresql.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.xerial.snappy</groupId>
+        <artifactId>snappy-java</artifactId>
+        <version>${snappy.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>at.yawk.lz4</groupId>
+        <artifactId>lz4-java</artifactId>
+        <version>${lz4.version}</version>
+      </dependency>
+      <!-- Without the old lz4 name: services/common brings the patched one (at.yawk.lz4) instead -->
+      <dependency>
+        <groupId>org.apache.kafka</groupId>
+        <artifactId>kafka-clients</artifactId>
+        <version>${kafka.version}</version>
+        <exclusions>
+          <exclusion>
+            <groupId>org.lz4</groupId>
+            <artifactId>lz4-java</artifactId>
+          </exclusion>
+        </exclusions>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcprov-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.httpcomponents.client5</groupId>
+        <artifactId>httpclient5</artifactId>
+        <version>${httpclient5.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.httpcomponents.core5</groupId>
+        <artifactId>httpcore5</artifactId>
+        <version>${httpcore5.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.httpcomponents.core5</groupId>
+        <artifactId>httpcore5-h2</artifactId>
+        <version>${httpcore5.version}</version>
       </dependency>
 
       <!-- Spring Boot Dependencies: versions not listed below are managed here -->

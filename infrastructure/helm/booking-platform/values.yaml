@@ -194,6 +194,8 @@ services:
     smokeTest:
       checks:
         - {method: GET, path: /api/v1/bookings, status: 401} # the security chain is on
+        # Webhooks reach the Payment Service, which refuses a forged signature
+        - {method: POST, path: /api/v1/payment-webhooks, status: 401, headers: ["Gateway-Signature: t=0,v1=0"], body: "{}"}
     env: {}
     secretEnv:
       AUTH_CLIENT_SECRET: gateway-auth-client-secret

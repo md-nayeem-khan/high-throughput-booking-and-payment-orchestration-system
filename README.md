@@ -217,6 +217,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
 | [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts, tracing, structured logs and the ELK stack |
+| [PCI-DSS and security audit](docs/pci-dss.md) | No card data (tokenization, brand and last 4 only), webhook signatures, measures per PCI-DSS requirement, the CI security scans, the penetration-test scope and runbook, SOC 2 and ISO 27001 to-dos |
 | [Security](docs/security.md) | OAuth2/OIDC with Keycloak, the roles and where they are checked; TLS 1.3 and Istio mTLS; field encryption and encrypted volumes; masking in logs; Vault with short-lived database users and an audit log |
 | [Deployment](docs/deployment.md) | The CI/CD pipeline, blue-green releases with Argo Rollouts, rollback, and what the environments need |
 | [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |

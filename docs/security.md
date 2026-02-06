@@ -1,7 +1,8 @@
 # Security
 
 How the platform authenticates callers, decides what they may do, protects data in transit and at
-rest, and handles its secrets.
+rest, and handles its secrets. PCI-DSS, the security tests and the external audits:
+[pci-dss.md](pci-dss.md).
 
 ## Identity: OAuth2 / OpenID Connect
 

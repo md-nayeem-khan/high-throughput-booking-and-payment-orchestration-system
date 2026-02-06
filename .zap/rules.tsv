@@ -1,0 +1,4 @@
+10049	IGNORE	(Non-Storable Content: the API sets Cache-Control: no-store on purpose)
+10104	IGNORE	(User Agent Fuzzer: informational, the API answers every agent the same)
+90004	IGNORE	(Insufficient Site Isolation against Spectre: CORP/COEP are for HTML pages, not a JSON API)
+10035	IGNORE	(Strict-Transport-Security: the scan runs over plain HTTP; HSTS is sent on HTTPS, see docs/security.md)

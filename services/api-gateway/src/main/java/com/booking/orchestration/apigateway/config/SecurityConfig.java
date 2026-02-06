@@ -27,6 +27,7 @@ import org.springframework.security.oauth2.server.resource.authentication.Reacti
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
+import org.springframework.security.web.server.header.ReferrerPolicyServerHttpHeadersWriter.ReferrerPolicy;
 import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -76,6 +77,22 @@ class SecurityConfig {
         .formLogin(FormLoginSpec::disable)
         .logout(LogoutSpec::disable)
         .requestCache(RequestCacheSpec::disable)
+        // A JSON API: nothing may be framed, run scripts or load anything; browsers keep to HTTPS
+        // (sent on HTTPS requests only). nosniff, no-store caching and DENY framing are defaults.
+        .headers(
+            headers ->
+                headers
+                    .contentSecurityPolicy(
+                        csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'"))
+                    .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER))
+                    .permissionsPolicy(
+                        permissions ->
+                            permissions.policy("camera=(), microphone=(), geolocation=()"))
+                    .hsts(
+                        hsts ->
+                            hsts.maxAge(Duration.ofDays(365))
+                                .includeSubdomains(true)
+                                .preload(false)))
         .authorizeExchange(
             exchanges ->
                 exchanges

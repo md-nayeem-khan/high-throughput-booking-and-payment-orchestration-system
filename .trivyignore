@@ -1,0 +1,45 @@
+# Vulnerabilities accepted after review: one id per line, with the reason and an expiry (exp:),
+# after which the CI scan fails on it again. Keep this list short: the fix is to upgrade.
+#
+# Spring Boot 3.2 / Spring Cloud 2023.0 are past their open-source support. The CVEs below are
+# fixed only in newer release lines (Spring Framework 6.2 or 7, Spring Security 6.5 or 7, Spring
+# Boot 3.4+, Kafka clients 3.9 or 4, Micrometer 1.15): they need the platform upgrade to Spring
+# Boot 4 (docs/pci-dss.md, section 5), not a patch. Libraries with a fix in their current line
+# are pinned in pom.xml instead. Reviewed 2026-02-06.
+
+# HIGH io.micrometer:micrometer-core 1.12.13, fixed in 1.16.6, 1.15.12
+CVE-2026-40984 exp:2027-03-31
+# CRITICAL org.apache.kafka:kafka-clients 3.6.2, fixed in 4.2.2, 4.3.2
+CVE-2026-111108 exp:2027-03-31
+# CRITICAL org.apache.kafka:kafka-clients 3.6.2, fixed in 4.2.2, 4.3.2
+CVE-2026-111115 exp:2027-03-31
+# HIGH org.apache.kafka:kafka-clients 3.6.2, fixed in 3.9.2, 4.0.2, 4.1.2
+CVE-2026-35554 exp:2027-03-31
+# HIGH org.springframework.boot:spring-boot 3.2.12, fixed in 3.3.11, 3.4.5
+CVE-2025-22235 exp:2027-03-31
+# HIGH org.springframework.cloud:spring-cloud-context 4.1.6, fixed in 5.0.3
+CVE-2026-59284 exp:2027-03-31
+# HIGH org.springframework.cloud:spring-cloud-gateway-server 4.1.9, fixed in 4.3.2, 4.2.6
+CVE-2025-41253 exp:2027-03-31
+# HIGH org.springframework.security:spring-security-crypto 6.2.8, fixed in 6.3.8, 6.4.4, 6.2.10, 6.1.14, 6.0.16, 5.8.18, 5.7.16
+CVE-2025-22228 exp:2027-03-31
+# CRITICAL org.springframework.security:spring-security-web 6.2.8, fixed in 6.5.9, 7.0.4
+CVE-2026-22732 exp:2027-03-31
+# HIGH org.springframework:spring-beans 6.1.15, fixed in 7.0.9
+CVE-2026-59282 exp:2027-03-31
+# HIGH org.springframework:spring-core 6.1.15, fixed in 6.2.11
+CVE-2025-41249 exp:2027-03-31
+# HIGH org.springframework:spring-expression 6.1.15, fixed in 7.0.8, 6.2.19
+CVE-2026-41850 exp:2027-03-31
+# HIGH org.springframework:spring-webflux 6.1.15, fixed in 7.0.8, 6.2.19
+CVE-2026-41842 exp:2027-03-31
+# CRITICAL org.springframework:spring-webflux 6.1.15, fixed in 7.0.9
+CVE-2026-47892 exp:2027-03-31
+# HIGH org.springframework:spring-webflux 6.1.15, fixed in 7.0.9
+CVE-2026-47893 exp:2027-03-31
+# HIGH org.springframework:spring-webmvc 6.1.15, fixed in 7.0.8, 6.2.19
+CVE-2026-41845 exp:2027-03-31
+# CRITICAL org.springframework:spring-webmvc 6.1.15, fixed in 7.0.9
+CVE-2026-47884 exp:2027-03-31
+# CRITICAL org.springframework:spring-webmvc 6.1.15, fixed in 7.0.9
+CVE-2026-59313 exp:2027-03-31

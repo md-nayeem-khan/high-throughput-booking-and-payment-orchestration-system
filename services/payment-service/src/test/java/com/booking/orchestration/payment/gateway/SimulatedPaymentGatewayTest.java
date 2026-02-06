@@ -15,6 +15,8 @@ class SimulatedPaymentGatewayTest {
 
     assertThat(first.outcome()).isEqualTo(PaymentGateway.Outcome.APPROVED);
     assertThat(again).isEqualTo(first);
+    assertThat(first.payload())
+        .containsEntry("card", java.util.Map.of("brand", "visa", "last4", "4242"));
   }
 
   @Test

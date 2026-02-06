@@ -35,6 +35,8 @@ echo "Smoke tests against $base"
 # The API needs a token: the gateway's security chain is in place
 check 401 GET /api/v1/bookings
 check 401 GET /api/v1/inventory/smoke-test-item
+# The provider's webhooks reach the Payment Service, which refuses a forged signature
+check 401 POST /api/v1/payment-webhooks -H 'Gateway-Signature: t=0,v1=0' -H 'Content-Type: application/json' -d '{}'
 
 # With a token (SMOKE_TOKEN, a USER's): the services answer behind the gateway, and the internal
 # APIs are not routed. Without one every path is a 401, which shows nothing about routing.

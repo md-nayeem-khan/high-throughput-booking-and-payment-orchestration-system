@@ -32,6 +32,17 @@ class PaymentTest {
   }
 
   @Test
+  void keepsBrandAndLastFourOfTheCard() {
+    var payment = newPayment();
+
+    payment.authorized("ref-1", new CardDisplay("visa", "4242"), NOW);
+
+    assertThat(payment.getCardBrand()).isEqualTo("visa");
+    assertThat(payment.getCardLast4()).isEqualTo("4242");
+    assertThat(newPayment().getCardLast4()).isNull();
+  }
+
+  @Test
   void repeatingATransitionChangesNothing() {
     var payment = newPayment();
     payment.authorized("ref-1", NOW);

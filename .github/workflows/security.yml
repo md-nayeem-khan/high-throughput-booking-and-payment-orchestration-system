@@ -1,0 +1,157 @@
+# Security scans (issue #26). Dependency and image vulnerabilities on every pull request and push;
+# the dynamic scans (OWASP ZAP) against the whole platform in Docker Compose on main, weekly, and by
+# hand. They stand in for nothing: the yearly penetration test by an outside firm is still needed
+# (docs/pci-dss.md), but these catch the known classes of flaw between two tests.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 03:00 UTC: new CVEs appear without any change of ours
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -B -ntp
+  JAVA_VERSION: "17"
+  TRIVY_VERSION: v0.58.1
+
+jobs:
+  # Known vulnerabilities (CVEs) in the libraries the services ship, and secrets committed by
+  # mistake. Fails on HIGH and CRITICAL ones that have a fix; .trivyignore lists the accepted ones,
+  # each with its reason.
+  dependencies:
+    name: Dependency vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Package
+        # The executable jars hold the exact library versions that run
+        run: ./mvnw package -DskipTests -Djacoco.skip=true -Dspotbugs.skip=true -Dspotless.check.skip=true
+      - name: Trivy
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          skip-dirs: load-tests/target,node_modules
+          exit-code: "1"
+
+  # The images: the base image's packages as well as the jars
+  images:
+    name: Image vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api-gateway, booking-service, inventory-service, payment-service, orchestration-service, notification-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          load: true
+          tags: scan/${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+      - name: Trivy
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: scan/${{ matrix.service }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+
+  # Dynamic scans of the running platform. The baseline scan looks at what the edge sends back
+  # (headers, cookies, error pages, information leaks). The API scans attack every operation of the
+  # services' OpenAPI documents with a valid token: SQL injection, XSS, path traversal, command
+  # injection, server-side request forgery and the like. .zap/rules.tsv decides what fails the job.
+  dast:
+    name: OWASP ZAP
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the platform
+        run: |
+          sh infrastructure/dev/dev-token.sh > /dev/null
+          docker compose --profile apps up -d --build --wait --wait-timeout 900
+      - name: Tokens
+        id: tokens
+        run: |
+          user=$(sh infrastructure/dev/dev-token.sh zap-user USER)
+          admin=$(sh infrastructure/dev/dev-token.sh zap-admin ADMIN)
+          echo "::add-mask::$user"
+          echo "::add-mask::$admin"
+          echo "user=$user" >> "$GITHUB_OUTPUT"
+          echo "admin=$admin" >> "$GITHUB_OUTPUT"
+      - name: Baseline scan of the edge
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:8000/api/v1/bookings
+          rules_file_name: .zap/rules.tsv
+          cmd_options: -a
+          allow_issue_writing: false
+          artifact_name: zap-baseline
+      - name: API scan, Booking Service
+        uses: zaproxy/action-api-scan@v0.9.0
+        env:
+          ZAP_AUTH_HEADER_VALUE: Bearer ${{ steps.tokens.outputs.user }}
+        with:
+          target: http://localhost:8001/v3/api-docs
+          format: openapi
+          rules_file_name: .zap/rules.tsv
+          allow_issue_writing: false
+          artifact_name: zap-api-booking
+      - name: API scan, Inventory Service
+        uses: zaproxy/action-api-scan@v0.9.0
+        env:
+          ZAP_AUTH_HEADER_VALUE: Bearer ${{ steps.tokens.outputs.admin }}
+        with:
+          target: http://localhost:8002/v3/api-docs
+          format: openapi
+          rules_file_name: .zap/rules.tsv
+          allow_issue_writing: false
+          artifact_name: zap-api-inventory
+      - name: API scan, Payment Service
+        uses: zaproxy/action-api-scan@v0.9.0
+        env:
+          ZAP_AUTH_HEADER_VALUE: Bearer ${{ steps.tokens.outputs.user }}
+        with:
+          target: http://localhost:8003/v3/api-docs
+          format: openapi
+          rules_file_name: .zap/rules.tsv
+          allow_issue_writing: false
+          artifact_name: zap-api-payment
+      - name: Logs
+        if: ${{ failure() }}
+        run: docker compose --profile apps logs --no-color > compose.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: compose-logs
+          path: compose.log
+          retention-days: 7

@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -77,6 +78,7 @@ class ApiGatewayIT {
 
   private static final String BOOKINGS = "/api/v1/bookings";
   private static final String WEBHOOKS = "/api/v1/payment-webhooks";
+  private static final String PAYMENT_WEBHOOK_ENDPOINT = "/api/v1/payments/webhooks/gateway";
   private static final String TOKENS =
       "{\"access_token\":\"access-1\",\"token_type\":\"Bearer\",\"expires_in\":900,"
           + "\"refresh_token\":\"refresh-1\",\"refresh_expires_in\":1800,"
@@ -192,6 +194,27 @@ class ApiGatewayIT {
         .valueEquals("WWW-Authenticate", "Bearer");
   }
 
+  @Test
+  void sendsSecurityHeadersOnEveryAnswer() {
+    var path = BOOKINGS + "/" + user;
+    BOOKING.stubFor(get(path).willReturn(ok()));
+
+    for (var response :
+        List.of(sendGet(BOOKINGS, null), sendGet(path, IDP.tokenFor(user)).expectStatus().isOk())) {
+      response
+          .expectHeader()
+          .valueEquals("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+          .expectHeader()
+          .valueEquals("X-Content-Type-Options", "nosniff")
+          .expectHeader()
+          .valueEquals("X-Frame-Options", "DENY")
+          .expectHeader()
+          .valueEquals("Referrer-Policy", "no-referrer")
+          .expectHeader()
+          .exists("Cache-Control");
+    }
+  }
+
   static Stream<String> invalidTokens() {
     return Stream.of(
         "garbage",
@@ -276,7 +299,9 @@ class ApiGatewayIT {
 
     expectProblem(sendPost(WEBHOOKS, null, null), HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED");
     sendGet(BOOKINGS, IDP.tokenFor(user)).expectStatus().isOk();
-    PAYMENT.verify(2, postRequestedFor(urlEqualTo(WEBHOOKS)));
+    // Forwarded to the Payment Service's own endpoint, not to the public path
+    PAYMENT.verify(2, postRequestedFor(urlEqualTo(PAYMENT_WEBHOOK_ENDPOINT)));
+    PAYMENT.verify(0, postRequestedFor(urlEqualTo(WEBHOOKS)));
   }
 
   @Test
