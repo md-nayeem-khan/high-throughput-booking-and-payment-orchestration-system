@@ -140,3 +140,9 @@ management:
     web:
       exposure:
         include: health,prometheus,metrics
+
+platform:
+  openapi:
+    servers:
+      - url: ${OPENAPI_GATEWAY_URL:http://localhost:8000}
+        description: The API gateway

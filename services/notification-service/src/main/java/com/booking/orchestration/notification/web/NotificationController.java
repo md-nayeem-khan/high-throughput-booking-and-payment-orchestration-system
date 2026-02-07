@@ -18,6 +18,7 @@ import com.booking.orchestration.notification.domain.NotificationLogRepository;
 import com.booking.orchestration.notification.domain.NotificationRepository;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 
@@ -68,6 +69,10 @@ class NotificationController {
 
   @GetMapping
   @Operation(summary = "The notifications of a user or of a booking, newest first")
+  @ApiResponse(
+      responseCode = "200",
+      description = "The notifications, recipients masked, with every delivery attempt")
+  @ApiResponse(responseCode = "400", description = "Neither or both of userId and bookingId")
   List<NotificationView> history(
       @RequestParam(name = "userId", required = false) String userId,
       @RequestParam(name = "bookingId", required = false) UUID bookingId,

@@ -1,0 +1,1729 @@
+{
+  "info": {
+    "_postman_id": "9b50009a-71bf-5123-9082-9e9896a562ac",
+    "name": "Booking Platform API",
+    "description": "Every endpoint of the booking platform, with tests that check the documented answers. The contract: docs/api-contract.md; the OpenAPI documents: docs/openapi; how to use this collection: docs/api-documentation.md.\n\nRun it all from the command line with Newman:\n\n```\nnpx newman run docs/postman/booking-platform.postman_collection.json -e docs/postman/local.postman_environment.json --folder \"2. Bookings\"\n```",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "1. Sign-in (gateway)",
+      "description": "Tokens from the identity provider through the gateway (`/api/v1/auth`). Needs the gateway configured for sign-in: `docker compose --profile auth --profile apps --env-file infrastructure/keycloak/keycloak.env up -d`. Each request stores `accessToken` and `refreshToken` for the rest of the collection. Without Keycloak, put a token of `infrastructure/dev/dev-token.sh` in `accessToken` and point `bookingApi`/`inventoryApi` at the services directly.",
+      "item": [
+        {
+          "name": "Sign in with a password (development only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/v1/auth/token",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Only when the gateway has `gateway.auth.password-grant-enabled=true`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('accessToken', body.access_token);",
+                  "pm.collectionVariables.set('refreshToken', body.refresh_token);",
+                  "pm.test('no-store', () => pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign in as a partner (client credentials)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/v1/auth/token",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"clientId\": \"{{partnerClientId}}\",\n  \"clientSecret\": \"{{partnerClientSecret}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('accessToken', body.access_token);",
+                  "pm.collectionVariables.set('refreshToken', body.refresh_token);",
+                  "pm.test('no-store', () => pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh the access token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/v1/auth/refresh",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "The refresh token is replaced too; the old one stops working."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('accessToken', body.access_token);",
+                  "pm.collectionVariables.set('refreshToken', body.refresh_token);",
+                  "pm.test('no-store', () => pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 204', () => pm.expect(pm.response.code).to.be.oneOf([204]));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "auth": {
+        "type": "noauth"
+      }
+    },
+    {
+      "name": "2. Bookings",
+      "description": "The booking journey: hold, look, cancel; and support's refund. Every mutating call carries an `Idempotency-Key`. *Create a booking* draws a new key into `idempotencyKey`; *Repeat the same create* sends it again and must get the stored answer back.",
+      "item": [
+        {
+          "name": "Create a booking (hold)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 201, 202', () => pm.expect(pm.response.code).to.be.oneOf([201, 202]));",
+                  "if (pm.response.code === 201 || pm.response.code === 202) {",
+                  "  pm.collectionVariables.set('bookingId', pm.response.json().bookingId);",
+                  "}",
+                  "pm.test('Location names the booking', () => pm.expect(pm.response.headers.get('Location')).to.include(pm.response.json().bookingId));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Repeat the same create (idempotent replay)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 201, 202', () => pm.expect(pm.response.code).to.be.oneOf([201, 202]));",
+                  "pm.test('the stored response', () => {",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replay')).to.eql('true');",
+                  "  pm.expect(pm.response.json().bookingId).to.eql(pm.collectionVariables.get('bookingId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get the booking",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings/{{bookingId}}",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingId}}"
+              ]
+            },
+            "description": "Poll this for the payment outcome; honour `Retry-After`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.collectionVariables.set('bookingEtag', pm.response.headers.get('ETag'));",
+                  "pm.test('has an ETag', () => pm.expect(pm.response.headers.get('ETag')).to.match(/^\"\\d+\"$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get the booking with its item",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings/{{bookingId}}?include=item",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingId}}"
+              ],
+              "query": [
+                {
+                  "key": "include",
+                  "value": "item",
+                  "description": "206 with missing: [item] if inventory cannot answer"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200, 206', () => pm.expect(pm.response.code).to.be.oneOf([200, 206]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my bookings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings?limit=20",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Cursor pagination: pass `nextCursor` as `cursor` for the next page."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('a page', () => pm.expect(pm.response.json()).to.have.property('items'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel the booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "If-Match",
+                "value": "{{bookingEtag}}"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings/{{bookingId}}/cancel",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingId}}",
+                "cancel"
+              ]
+            },
+            "description": "`If-Match` is optional: with it the cancel fails with 412 if the booking changed."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('cancelled', () => pm.expect(pm.response.json().status).to.eql('CANCELLED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Book for a user (partner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 1,\n  \"userId\": \"{{userId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Partner tokens only; anyone else gets 403 FORBIDDEN."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 201, 202', () => pm.expect(pm.response.code).to.be.oneOf([201, 202]));",
+                  "if (pm.response.code === 201 || pm.response.code === 202) {",
+                  "  pm.collectionVariables.set('bookingId', pm.response.json().bookingId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refund a paid booking (support, admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings/{{bookingId}}/refund",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingId}}",
+                "refund"
+              ]
+            },
+            "description": "Sign in as `sam` or `ada`. The gateway wants a key on every POST, but the refund is safe to repeat with any: the money goes back once. 202 means the provider has not confirmed yet; repeat after Retry-After."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200, 202, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Errors and idempotency rules",
+      "description": "What the API answers when the rules are broken. Every error is `application/problem+json` with a stable `code`.",
+      "item": [
+        {
+          "name": "No Idempotency-Key → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('a problem+json error', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  pm.expect(pm.response.json()).to.have.property('code');",
+                  "});",
+                  "pm.test('code is IDEMPOTENCY_KEY_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REQUIRED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same key, another body → 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Run *Create a booking* first: this reuses its key with quantity 2."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 422', () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+                  "pm.test('a problem+json error', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  pm.expect(pm.response.json()).to.have.property('code');",
+                  "});",
+                  "pm.test('code is IDEMPOTENCY_KEY_MISMATCH', () => pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_MISMATCH'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid body → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('a problem+json error', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  pm.expect(pm.response.json()).to.have.property('code');",
+                  "});",
+                  "pm.test('code is VALIDATION_FAILED', () => pm.expect(pm.response.json().code).to.eql('VALIDATION_FAILED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown booking → 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings/00000000-0000-4000-8000-000000000000",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "00000000-0000-4000-8000-000000000000"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 404', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test('a problem+json error', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "  pm.expect(pm.response.json()).to.have.property('code');",
+                  "});",
+                  "pm.test('code is NOT_FOUND', () => pm.expect(pm.response.json().code).to.eql('NOT_FOUND'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No token → 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{bookingApi}}/api/v1/bookings",
+              "host": [
+                "{{bookingApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 401', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Inventory",
+      "description": "Availability is advisory (only a hold is a guarantee). Capacity is for administrators.",
+      "item": [
+        {
+          "name": "Availability of an item",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{inventoryApi}}/api/v1/inventory/{{itemId}}",
+              "host": [
+                "{{inventoryApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "inventory",
+                "{{itemId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('stale answers say so', () => {",
+                  "  if (pm.response.headers.get('X-Cache') === 'stale') { pm.expect(pm.response.headers.get('Warning')).to.include('110'); }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set an item's capacity (admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{inventoryApi}}/api/v1/admin/inventory/{{itemId}}/capacity",
+              "host": [
+                "{{inventoryApi}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "inventory",
+                "{{itemId}}",
+                "capacity"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"totalCapacity\": 1000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Saga administration (admin)",
+      "description": "Stuck-saga tooling through the gateway (docs/failure-scenarios.md §5.3).",
+      "item": [
+        {
+          "name": "Look up a saga",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/v1/admin/sagas/{{sagaId}}",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "sagas",
+                "{{sagaId}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Compensate a saga in MANUAL_REVIEW",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/v1/admin/sagas/{{sagaId}}/compensate",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "sagas",
+                "{{sagaId}}",
+                "compensate"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of 200, 202, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Internal (service to service)",
+      "description": "Not routed by the gateway and called without a token: run these against the services directly (Docker Compose publishes their ports on localhost). In a cluster only other services can reach them (mTLS in the mesh).",
+      "item": [
+        {
+          "name": "Inventory holds",
+          "description": "Called by the Booking Service.",
+          "item": [
+            {
+              "name": "Reserve",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{inventoryUrl}}/api/v1/inventory/{{itemId}}/reserve",
+                  "host": [
+                    "{{inventoryUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "inventory",
+                    "{{itemId}}",
+                    "reserve"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bookingId\": \"{{bookingId}}\",\n  \"quantity\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Confirm",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{inventoryUrl}}/api/v1/inventory/{{itemId}}/confirm",
+                  "host": [
+                    "{{inventoryUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "inventory",
+                    "{{itemId}}",
+                    "confirm"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bookingId\": \"{{bookingId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 204, 409', () => pm.expect(pm.response.code).to.be.oneOf([204, 409]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Release",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{inventoryUrl}}/api/v1/inventory/{{itemId}}/release",
+                  "host": [
+                    "{{inventoryUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "inventory",
+                    "{{itemId}}",
+                    "release"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bookingId\": \"{{bookingId}}\",\n  \"reason\": \"USER_CANCELLED\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 204, 409', () => pm.expect(pm.response.code).to.be.oneOf([204, 409]));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Payments",
+          "description": "Two-phase payments, called by the orchestrator. The simulated gateway declines `tok_decline` and leaves `tok_unknown` undecided on the first call.",
+          "item": [
+            {
+              "name": "Authorize",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{paymentUrl}}/api/v1/payments",
+                  "host": [
+                    "{{paymentUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bookingId\": \"{{bookingId}}\",\n  \"userId\": \"{{userId}}\",\n  \"amountMinor\": 25800,\n  \"currency\": \"USD\",\n  \"paymentToken\": \"tok_visa_4242\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 201, 202', () => pm.expect(pm.response.code).to.be.oneOf([201, 202]));",
+                      "if (pm.response.code < 300) { pm.collectionVariables.set('paymentId', pm.response.json().paymentId); }"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Capture",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{paymentUrl}}/api/v1/payments/{{paymentId}}/capture",
+                  "host": [
+                    "{{paymentUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "{{paymentId}}",
+                    "capture"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200, 202, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Void",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{paymentUrl}}/api/v1/payments/{{paymentId}}/void",
+                  "host": [
+                    "{{paymentUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "{{paymentId}}",
+                    "void"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200, 202, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Refund",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{paymentUrl}}/api/v1/payments/{{paymentId}}/refund",
+                  "host": [
+                    "{{paymentUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "{{paymentId}}",
+                    "refund"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200, 202, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Get a payment",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{paymentUrl}}/api/v1/payments/{{paymentId}}",
+                  "host": [
+                    "{{paymentUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments",
+                    "{{paymentId}}"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Payments of a booking",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{paymentUrl}}/api/v1/payments?bookingId={{bookingId}}",
+                  "host": [
+                    "{{paymentUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "payments"
+                  ],
+                  "query": [
+                    {
+                      "key": "bookingId",
+                      "value": "{{bookingId}}"
+                    }
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "auth": {
+            "type": "noauth"
+          }
+        },
+        {
+          "name": "Sagas",
+          "description": "Started by the Booking Service; one live saga per booking.",
+          "item": [
+            {
+              "name": "Start the payment saga",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{orchestrationUrl}}/api/v1/sagas",
+                  "host": [
+                    "{{orchestrationUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "sagas"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bookingId\": \"{{bookingId}}\",\n  \"userId\": \"{{userId}}\",\n  \"itemId\": \"{{itemId}}\",\n  \"quantity\": 1,\n  \"amountMinor\": 25800,\n  \"currency\": \"USD\",\n  \"paymentToken\": \"tok_visa_4242\",\n  \"email\": \"ada@example.com\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 202', () => pm.expect(pm.response.code).to.be.oneOf([202]));",
+                      "if (pm.response.code < 300) { pm.collectionVariables.set('sagaId', pm.response.json().sagaId); }"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Get a saga",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{orchestrationUrl}}/api/v1/sagas/{{sagaId}}",
+                  "host": [
+                    "{{orchestrationUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "sagas",
+                    "{{sagaId}}"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "auth": {
+            "type": "noauth"
+          }
+        },
+        {
+          "name": "Bookings (saga steps)",
+          "description": "Called by the orchestrator.",
+          "item": [
+            {
+              "name": "Read a booking",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{bookingUrl}}/api/v1/internal/bookings/{{bookingId}}",
+                  "host": [
+                    "{{bookingUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "internal",
+                    "bookings",
+                    "{{bookingId}}"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Confirm a booking",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{bookingUrl}}/api/v1/internal/bookings/{{bookingId}}/confirm",
+                  "host": [
+                    "{{bookingUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "internal",
+                    "bookings",
+                    "{{bookingId}}",
+                    "confirm"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200, 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Expire a booking",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{bookingUrl}}/api/v1/internal/bookings/{{bookingId}}/expire",
+                  "host": [
+                    "{{bookingUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "internal",
+                    "bookings",
+                    "{{bookingId}}",
+                    "expire"
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 204, 409', () => pm.expect(pm.response.code).to.be.oneOf([204, 409]));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "auth": {
+            "type": "noauth"
+          }
+        },
+        {
+          "name": "Notifications",
+          "description": "What was sent, recipients masked.",
+          "item": [
+            {
+              "name": "Notifications of a booking",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{notificationUrl}}/api/v1/notifications?bookingId={{bookingId}}",
+                  "host": [
+                    "{{notificationUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "notifications"
+                  ],
+                  "query": [
+                    {
+                      "key": "bookingId",
+                      "value": "{{bookingId}}"
+                    }
+                  ]
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is one of 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "auth": {
+            "type": "noauth"
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "gatewayUrl",
+      "value": "http://localhost:8000",
+      "description": "The API gateway"
+    },
+    {
+      "key": "bookingApi",
+      "value": "{{gatewayUrl}}",
+      "description": "Where the public booking calls go: the gateway, or http://localhost:8001 with a dev token"
+    },
+    {
+      "key": "inventoryApi",
+      "value": "{{gatewayUrl}}",
+      "description": "Where the public inventory calls go: the gateway, or http://localhost:8002 with a dev token"
+    },
+    {
+      "key": "bookingUrl",
+      "value": "http://localhost:8001",
+      "description": "Booking Service, directly"
+    },
+    {
+      "key": "inventoryUrl",
+      "value": "http://localhost:8002",
+      "description": "Inventory Service, directly"
+    },
+    {
+      "key": "paymentUrl",
+      "value": "http://localhost:8003",
+      "description": "Payment Service, directly"
+    },
+    {
+      "key": "orchestrationUrl",
+      "value": "http://localhost:8004",
+      "description": "Orchestration Service, directly"
+    },
+    {
+      "key": "notificationUrl",
+      "value": "http://localhost:8005",
+      "description": "Notification Service, directly"
+    },
+    {
+      "key": "username",
+      "value": "alice",
+      "description": "A development user of infrastructure/keycloak: alice (USER), sam (SUPPORT), ada (ADMIN)"
+    },
+    {
+      "key": "password",
+      "value": "alice-dev-password",
+      "description": "Its development password (<name>-dev-password)"
+    },
+    {
+      "key": "partnerClientId",
+      "value": "partner-demo",
+      "description": "A partner's client id"
+    },
+    {
+      "key": "partnerClientSecret",
+      "value": "partner-dev-secret-change-me",
+      "description": "Its development secret (infrastructure/keycloak)"
+    },
+    {
+      "key": "itemId",
+      "value": "load-test-item",
+      "description": "An item that exists (load-tests/scripts/seed-load-test-data.sh)"
+    },
+    {
+      "key": "userId",
+      "value": "user-7d1e",
+      "description": "The user a partner books for"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "description": "Set by the sign-in requests"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "description": "Set by the sign-in requests"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "",
+      "description": "Set by Create a booking"
+    },
+    {
+      "key": "bookingId",
+      "value": "",
+      "description": "Set by Create a booking"
+    },
+    {
+      "key": "bookingEtag",
+      "value": "",
+      "description": "Set by Get the booking"
+    },
+    {
+      "key": "paymentId",
+      "value": "",
+      "description": "Set by Authorize"
+    },
+    {
+      "key": "sagaId",
+      "value": "",
+      "description": "Set by Start the payment saga"
+    }
+  ]
+}

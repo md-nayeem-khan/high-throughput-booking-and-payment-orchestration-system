@@ -190,6 +190,29 @@ services:
       timeout: 5s
       retries: 10
 
+  # API documents (docs/openapi, kept equal to the code by the tests) in Swagger UI, with
+  # "docker compose --profile docs up -d swagger-ui". "Try it out" calls the gateway: pick the server
+  # "Through the API gateway" (it allows this origin, see api-gateway below). The internal endpoints
+  # are not routed by the gateway: use each service's own /swagger-ui.html, or the Postman collection.
+  swagger-ui:
+    profiles: ["docs"]
+    image: swaggerapi/swagger-ui:v5.17.14
+    ports:
+      - "127.0.0.1:${SWAGGER_UI_PORT:-18090}:8080"
+    environment:
+      URLS: >-
+        [{"url":"openapi/booking-service.json","name":"Booking Service"},
+        {"url":"openapi/inventory-service.json","name":"Inventory Service"},
+        {"url":"openapi/api-gateway.json","name":"Sign-in (API gateway)"},
+        {"url":"openapi/payment-service.json","name":"Payment Service (internal)"},
+        {"url":"openapi/orchestration-service.json","name":"Orchestration Service (internal)"},
+        {"url":"openapi/notification-service.json","name":"Notification Service (internal)"}]
+      URLS_PRIMARY_NAME: Booking Service
+      PERSIST_AUTHORIZATION: "true"
+      DISPLAY_REQUEST_DURATION: "true"
+    volumes:
+      - ./docs/openapi:/usr/share/nginx/html/openapi:ro
+
   # Exporters for the infrastructure dashboard
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.15.0
@@ -466,6 +489,8 @@ services:
       AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:-}
       AUTH_CLIENT_SECRET: ${AUTH_CLIENT_SECRET:-}
       AUTH_PASSWORD_GRANT_ENABLED: ${AUTH_PASSWORD_GRANT_ENABLED:-false}
+      # Swagger UI ("--profile docs") may call the API from the browser
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:18090}
     ports:
       - "127.0.0.1:8000:8000"
       - "127.0.0.1:8010:8010"

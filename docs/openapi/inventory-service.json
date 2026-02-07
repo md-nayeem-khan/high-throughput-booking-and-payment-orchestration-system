@@ -1,0 +1,805 @@
+{
+  "components" : {
+    "headers" : {
+      "Idempotent-Replay" : {
+        "description" : "`true` when this is the stored response of an earlier request with the same Idempotency-Key",
+        "schema" : {
+          "type" : "boolean"
+        }
+      },
+      "Retry-After" : {
+        "description" : "Seconds to wait before repeating the request",
+        "schema" : {
+          "example" : 2,
+          "format" : "int32",
+          "type" : "integer"
+        }
+      }
+    },
+    "schemas" : {
+      "Availability" : {
+        "properties" : {
+          "available" : {
+            "description" : "Advisory: only a hold is a guarantee",
+            "example" : 412,
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "eventDate" : {
+            "example" : "2026-09-12T19:30:00Z",
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "itemId" : {
+            "example" : "concert-2026-front-row",
+            "type" : "string"
+          },
+          "price" : {
+            "$ref" : "#/components/schemas/Money"
+          }
+        },
+        "type" : "object"
+      },
+      "CapacityRequest" : {
+        "properties" : {
+          "totalCapacity" : {
+            "example" : 500,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "required" : [ "totalCapacity" ],
+        "type" : "object"
+      },
+      "ConfirmRequest" : {
+        "properties" : {
+          "bookingId" : {
+            "example" : "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90",
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "required" : [ "bookingId" ],
+        "type" : "object"
+      },
+      "Counters" : {
+        "properties" : {
+          "available" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "itemId" : {
+            "type" : "string"
+          },
+          "reserved" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "sold" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalCapacity" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "Money" : {
+        "properties" : {
+          "amountMinor" : {
+            "example" : 12900,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
+            "example" : "USD",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Problem" : {
+        "description" : "An error, as RFC 7807 problem details",
+        "properties" : {
+          "booking" : {
+            "description" : "INVALID_STATE from the Booking Service: the booking as it is now",
+            "type" : "object"
+          },
+          "code" : {
+            "description" : "Machine-stable error code: the part of the error to program against",
+            "enum" : [ "VALIDATION_FAILED", "IDEMPOTENCY_KEY_REQUIRED", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "SOLD_OUT", "INVALID_STATE", "REQUEST_IN_PROGRESS", "PAYMENT_IN_PROGRESS", "HOLD_LIMIT_EXCEEDED", "PRECONDITION_FAILED", "IDEMPOTENCY_KEY_MISMATCH", "RATE_LIMITED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE" ],
+            "type" : "string"
+          },
+          "detail" : {
+            "description" : "What happened, for people",
+            "type" : "string"
+          },
+          "instance" : {
+            "description" : "The request path",
+            "format" : "uri-reference",
+            "type" : "string"
+          },
+          "requestId" : {
+            "description" : "The request's X-Request-Id; quote it to support",
+            "type" : "string"
+          },
+          "retryable" : {
+            "description" : "Whether the same request may succeed later (after Retry-After)",
+            "type" : "boolean"
+          },
+          "status" : {
+            "description" : "The HTTP status",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "title" : {
+            "description" : "Short, human-readable; may change",
+            "type" : "string"
+          },
+          "type" : {
+            "description" : "Identifies the kind of problem; one per code",
+            "format" : "uri",
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "status", "title", "type" ],
+        "type" : "object"
+      },
+      "ReleaseRequest" : {
+        "properties" : {
+          "bookingId" : {
+            "example" : "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90",
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "enum" : [ "USER_CANCELLED", "COMPENSATION", "EXPIRY" ],
+            "type" : "string"
+          }
+        },
+        "required" : [ "bookingId", "reason" ],
+        "type" : "object"
+      },
+      "ReserveRequest" : {
+        "properties" : {
+          "bookingId" : {
+            "example" : "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90",
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "quantity" : {
+            "example" : 2,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "required" : [ "bookingId" ],
+        "type" : "object"
+      },
+      "ReserveResponse" : {
+        "properties" : {
+          "expiresAt" : {
+            "example" : "2026-08-03T12:10:00Z",
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "unitPrice" : {
+            "$ref" : "#/components/schemas/Money"
+          }
+        },
+        "type" : "object"
+      }
+    },
+    "securitySchemes" : {
+      "bearer" : {
+        "bearerFormat" : "JWT",
+        "scheme" : "bearer",
+        "type" : "http"
+      }
+    }
+  },
+  "externalDocs" : {
+    "description" : "The API contract",
+    "url" : "https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/api-contract.md"
+  },
+  "info" : {
+    "description" : "### Authentication\n\nPublic endpoints take `Authorization: Bearer <access token>` (OAuth2/OIDC, 15 minutes). Get one from the gateway at `POST /api/v1/auth/token`, renew it at `POST /api/v1/auth/refresh`. Roles come from the token's `roles` claim (`USER`, `PARTNER`, `SUPPORT`, `ADMIN`). A role that does not allow the call gives `403 FORBIDDEN`; a resource you may not see gives `404 NOT_FOUND`.\n\nEndpoints marked *Internal* are not routed by the gateway and take no token: only other services inside the mesh can reach them.\n\n### Idempotency\n\nEvery mutating call except sign-in and the webhook needs an `Idempotency-Key` header: a fresh random value (a UUID) per logical operation, at most 100 characters.\n\n| You send | You get |\n|---|---|\n| a new key | the operation runs; the response is stored for 7 days |\n| the same key and body again, after it finished | the stored response, with `Idempotent-Replay: true` |\n| the same key while the first call still runs | `409 REQUEST_IN_PROGRESS` with `Retry-After`: retry with the same key |\n| the same key with another body | `422 IDEMPOTENCY_KEY_MISMATCH` |\n| no key | `400 IDEMPOTENCY_KEY_REQUIRED` |\n\nAfter a timeout, a `5xx` or a `429`, retry with the **same** key (exponential backoff with jitter: 1 s, 2 s, 4 s … at most 30 s, 5 attempts). Never reuse a key for another operation.\n\n### Errors\n\nEvery error is `application/problem+json` (RFC 7807, schema `Problem`). Program against `code`, not `title` or `detail`. `retryable` says whether the same request may succeed later; when it may, `Retry-After` says when.\n\n### Rate limits\n\nPer user 100 requests a minute (a partner 6 000), per IP 10 000, sign-in 20 per IP. Beyond them: `429 RATE_LIMITED` with `Retry-After` and `RateLimit-*` headers.\n\nMoney is always integer minor units: `{\"amountMinor\": 25800, \"currency\": \"USD\"}` is 258.00 USD.",
+    "license" : {
+      "name" : "MIT"
+    },
+    "title" : "Inventory Service API",
+    "version" : "v1"
+  },
+  "openapi" : "3.0.1",
+  "paths" : {
+    "/api/v1/admin/inventory/{itemId}/capacity" : {
+      "put" : {
+        "operationId" : "changeCapacity",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "itemId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CapacityRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Counters"
+                }
+              }
+            },
+            "description" : "The item's counters after the change"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "VALIDATION_FAILED" : {
+                    "summary" : "Invalid request",
+                    "value" : {
+                      "code" : "VALIDATION_FAILED",
+                      "detail" : "quantity must be greater than 0",
+                      "instance" : "/api/v1/admin/inventory/{itemId}/capacity",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 400,
+                      "title" : "Invalid request",
+                      "type" : "https://api.example.com/errors/validation-failed"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "VALIDATION_FAILED"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "FORBIDDEN" : {
+                    "summary" : "Not allowed",
+                    "value" : {
+                      "code" : "FORBIDDEN",
+                      "detail" : "Your role does not allow this.",
+                      "instance" : "/api/v1/admin/inventory/{itemId}/capacity",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 403,
+                      "title" : "Not allowed",
+                      "type" : "https://api.example.com/errors/forbidden"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "FORBIDDEN: not an ADMIN"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/admin/inventory/{itemId}/capacity",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/admin/inventory/{itemId}/capacity",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE: below the units already held or sold"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "SERVICE_UNAVAILABLE" : {
+                    "summary" : "Service unavailable",
+                    "value" : {
+                      "code" : "SERVICE_UNAVAILABLE",
+                      "detail" : "The service is busy; try again shortly.",
+                      "instance" : "/api/v1/admin/inventory/{itemId}/capacity",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 503,
+                      "title" : "Service unavailable",
+                      "type" : "https://api.example.com/errors/service-unavailable"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SERVICE_UNAVAILABLE: the item kept changing; retried with backoff, then given up",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Set an item's capacity (role ADMIN)",
+        "tags" : [ "Inventory administration" ]
+      }
+    },
+    "/api/v1/inventory/{itemId}" : {
+      "get" : {
+        "operationId" : "get",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "itemId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Availability"
+                }
+              }
+            },
+            "description" : "The availability. When the database is down, the last known one, with X-Cache: stale and Warning: 110",
+            "headers" : {
+              "Warning" : {
+                "description" : "`110 - \"Response is Stale\"` with it",
+                "style" : "simple"
+              },
+              "X-Cache" : {
+                "description" : "`stale` when the answer is the last known one",
+                "style" : "simple"
+              }
+            }
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/inventory/{itemId}",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND: no such item"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "SERVICE_UNAVAILABLE" : {
+                    "summary" : "Service unavailable",
+                    "value" : {
+                      "code" : "SERVICE_UNAVAILABLE",
+                      "detail" : "The service is busy; try again shortly.",
+                      "instance" : "/api/v1/inventory/{itemId}",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 503,
+                      "title" : "Service unavailable",
+                      "type" : "https://api.example.com/errors/service-unavailable"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SERVICE_UNAVAILABLE: the database is down and the item was never read before",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Show an item's availability (advisory: only a hold is a guarantee)",
+        "tags" : [ "Inventory" ]
+      }
+    },
+    "/api/v1/inventory/{itemId}/confirm" : {
+      "post" : {
+        "operationId" : "confirm",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "itemId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ConfirmRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "204" : {
+            "description" : "Sold, also when already sold"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/inventory/{itemId}/confirm",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND: no hold for this booking"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/inventory/{itemId}/confirm",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE: the hold was released or expired"
+          }
+        },
+        "security" : [ ],
+        "summary" : "Internal: sell the units a booking holds",
+        "tags" : [ "Inventory" ]
+      }
+    },
+    "/api/v1/inventory/{itemId}/release" : {
+      "post" : {
+        "operationId" : "release",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "itemId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReleaseRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "204" : {
+            "description" : "Released, also when there was nothing left to release"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "VALIDATION_FAILED" : {
+                    "summary" : "Invalid request",
+                    "value" : {
+                      "code" : "VALIDATION_FAILED",
+                      "detail" : "quantity must be greater than 0",
+                      "instance" : "/api/v1/inventory/{itemId}/release",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 400,
+                      "title" : "Invalid request",
+                      "type" : "https://api.example.com/errors/validation-failed"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "VALIDATION_FAILED"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/inventory/{itemId}/release",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE: the units are already sold"
+          }
+        },
+        "security" : [ ],
+        "summary" : "Internal: free the units a booking holds",
+        "tags" : [ "Inventory" ]
+      }
+    },
+    "/api/v1/inventory/{itemId}/reserve" : {
+      "post" : {
+        "operationId" : "reserve",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "itemId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReserveRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReserveResponse"
+                }
+              }
+            },
+            "description" : "Held, or the existing hold of this booking"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "VALIDATION_FAILED" : {
+                    "summary" : "Invalid request",
+                    "value" : {
+                      "code" : "VALIDATION_FAILED",
+                      "detail" : "quantity must be greater than 0",
+                      "instance" : "/api/v1/inventory/{itemId}/reserve",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 400,
+                      "title" : "Invalid request",
+                      "type" : "https://api.example.com/errors/validation-failed"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "VALIDATION_FAILED"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/inventory/{itemId}/reserve",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND: no such item"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/inventory/{itemId}/reserve",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  },
+                  "SOLD_OUT" : {
+                    "summary" : "Insufficient inventory",
+                    "value" : {
+                      "code" : "SOLD_OUT",
+                      "detail" : "Requested 2 units of concert-2026; 0 available.",
+                      "instance" : "/api/v1/inventory/{itemId}/reserve",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Insufficient inventory",
+                      "type" : "https://api.example.com/errors/sold-out"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SOLD_OUT, INVALID_STATE: the hold of this booking was released or differs"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "SERVICE_UNAVAILABLE" : {
+                    "summary" : "Service unavailable",
+                    "value" : {
+                      "code" : "SERVICE_UNAVAILABLE",
+                      "detail" : "The service is busy; try again shortly.",
+                      "instance" : "/api/v1/inventory/{itemId}/reserve",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 503,
+                      "title" : "Service unavailable",
+                      "type" : "https://api.example.com/errors/service-unavailable"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SERVICE_UNAVAILABLE",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "security" : [ ],
+        "summary" : "Internal: hold units for a booking",
+        "tags" : [ "Inventory" ]
+      }
+    }
+  },
+  "security" : [ {
+    "bearer" : [ ]
+  } ],
+  "servers" : [ {
+    "description" : "Inventory Service, directly (the internal endpoints)",
+    "url" : "http://localhost:8002"
+  }, {
+    "description" : "Through the API gateway (the public endpoints)",
+    "url" : "http://localhost:8000"
+  } ]
+}

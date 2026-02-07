@@ -37,6 +37,11 @@ server:
 
 # This service has no use for Redis
 platform:
+  # Where the API document says the API is; the first is the one "Try it out" and the ZAP scan use
+  openapi:
+    servers:
+      - url: ${OPENAPI_SERVER_URL:http://localhost:8005}
+        description: Notification Service, directly (internal, not routed by the gateway)
   events:
     consumer:
       enabled: true

@@ -56,6 +56,11 @@ payment:
     max-concurrent-calls: 10
 
 platform:
+  # Where the API document says the API is; the first is the one "Try it out" and the ZAP scan use
+  openapi:
+    servers:
+      - url: ${OPENAPI_SERVER_URL:http://localhost:8003}
+        description: Payment Service, directly (internal, not routed by the gateway)
   events:
     outbox:
       enabled: true

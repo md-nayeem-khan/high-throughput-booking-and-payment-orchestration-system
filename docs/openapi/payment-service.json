@@ -1,0 +1,917 @@
+{
+  "components" : {
+    "headers" : {
+      "Idempotent-Replay" : {
+        "description" : "`true` when this is the stored response of an earlier request with the same Idempotency-Key",
+        "schema" : {
+          "type" : "boolean"
+        }
+      },
+      "Retry-After" : {
+        "description" : "Seconds to wait before repeating the request",
+        "schema" : {
+          "example" : 2,
+          "format" : "int32",
+          "type" : "integer"
+        }
+      }
+    },
+    "schemas" : {
+      "AuthorizePaymentRequest" : {
+        "properties" : {
+          "amountMinor" : {
+            "description" : "Integer minor units",
+            "example" : 25800,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "bookingId" : {
+            "example" : "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90",
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "currency" : {
+            "example" : "USD",
+            "pattern" : "[A-Z]{3}",
+            "type" : "string"
+          },
+          "paymentToken" : {
+            "description" : "The provider's one-time token; card data is never accepted",
+            "example" : "tok_visa_4242",
+            "maxLength" : 255,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "userId" : {
+            "example" : "user-7d1e",
+            "maxLength" : 100,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "bookingId", "currency", "paymentToken", "userId" ],
+        "type" : "object"
+      },
+      "Captured" : {
+        "properties" : {
+          "amountMinor" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "bookingId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "paymentId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Card" : {
+        "properties" : {
+          "brand" : {
+            "type" : "string"
+          },
+          "last4" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Money" : {
+        "properties" : {
+          "amountMinor" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "PaymentView" : {
+        "properties" : {
+          "amount" : {
+            "$ref" : "#/components/schemas/Money"
+          },
+          "bookingId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "card" : {
+            "$ref" : "#/components/schemas/Card"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "gatewayRef" : {
+            "type" : "string"
+          },
+          "paymentId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "status" : {
+            "enum" : [ "CREATED", "AUTHORIZING", "AUTHORIZED", "AUTH_UNKNOWN", "DECLINED", "FAILED", "CAPTURING", "CAPTURED", "VOIDED", "REFUNDED" ],
+            "type" : "string"
+          },
+          "transactions" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Transaction"
+            },
+            "type" : "array"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "userId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Problem" : {
+        "description" : "An error, as RFC 7807 problem details",
+        "properties" : {
+          "booking" : {
+            "description" : "INVALID_STATE from the Booking Service: the booking as it is now",
+            "type" : "object"
+          },
+          "code" : {
+            "description" : "Machine-stable error code: the part of the error to program against",
+            "enum" : [ "VALIDATION_FAILED", "IDEMPOTENCY_KEY_REQUIRED", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "SOLD_OUT", "INVALID_STATE", "REQUEST_IN_PROGRESS", "PAYMENT_IN_PROGRESS", "HOLD_LIMIT_EXCEEDED", "PRECONDITION_FAILED", "IDEMPOTENCY_KEY_MISMATCH", "RATE_LIMITED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE" ],
+            "type" : "string"
+          },
+          "detail" : {
+            "description" : "What happened, for people",
+            "type" : "string"
+          },
+          "instance" : {
+            "description" : "The request path",
+            "format" : "uri-reference",
+            "type" : "string"
+          },
+          "requestId" : {
+            "description" : "The request's X-Request-Id; quote it to support",
+            "type" : "string"
+          },
+          "retryable" : {
+            "description" : "Whether the same request may succeed later (after Retry-After)",
+            "type" : "boolean"
+          },
+          "status" : {
+            "description" : "The HTTP status",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "title" : {
+            "description" : "Short, human-readable; may change",
+            "type" : "string"
+          },
+          "type" : {
+            "description" : "Identifies the kind of problem; one per code",
+            "format" : "uri",
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "status", "title", "type" ],
+        "type" : "object"
+      },
+      "Transaction" : {
+        "properties" : {
+          "amount" : {
+            "$ref" : "#/components/schemas/Money"
+          },
+          "completedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "response" : {
+            "additionalProperties" : {
+              "type" : "object"
+            },
+            "type" : "object"
+          },
+          "status" : {
+            "enum" : [ "PENDING", "SUCCESS", "FAILED" ],
+            "type" : "string"
+          },
+          "type" : {
+            "enum" : [ "AUTHORIZE", "CAPTURE", "VOID", "REFUND" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      }
+    }
+  },
+  "externalDocs" : {
+    "description" : "The API contract",
+    "url" : "https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/api-contract.md"
+  },
+  "info" : {
+    "description" : "Internal: called by the orchestrator, not routed by the gateway.\n\n### Authentication\n\nPublic endpoints take `Authorization: Bearer <access token>` (OAuth2/OIDC, 15 minutes). Get one from the gateway at `POST /api/v1/auth/token`, renew it at `POST /api/v1/auth/refresh`. Roles come from the token's `roles` claim (`USER`, `PARTNER`, `SUPPORT`, `ADMIN`). A role that does not allow the call gives `403 FORBIDDEN`; a resource you may not see gives `404 NOT_FOUND`.\n\nEndpoints marked *Internal* are not routed by the gateway and take no token: only other services inside the mesh can reach them.\n\n### Idempotency\n\nEvery mutating call except sign-in and the webhook needs an `Idempotency-Key` header: a fresh random value (a UUID) per logical operation, at most 100 characters.\n\n| You send | You get |\n|---|---|\n| a new key | the operation runs; the response is stored for 7 days |\n| the same key and body again, after it finished | the stored response, with `Idempotent-Replay: true` |\n| the same key while the first call still runs | `409 REQUEST_IN_PROGRESS` with `Retry-After`: retry with the same key |\n| the same key with another body | `422 IDEMPOTENCY_KEY_MISMATCH` |\n| no key | `400 IDEMPOTENCY_KEY_REQUIRED` |\n\nAfter a timeout, a `5xx` or a `429`, retry with the **same** key (exponential backoff with jitter: 1 s, 2 s, 4 s … at most 30 s, 5 attempts). Never reuse a key for another operation.\n\n### Errors\n\nEvery error is `application/problem+json` (RFC 7807, schema `Problem`). Program against `code`, not `title` or `detail`. `retryable` says whether the same request may succeed later; when it may, `Retry-After` says when.\n\n### Rate limits\n\nPer user 100 requests a minute (a partner 6 000), per IP 10 000, sign-in 20 per IP. Beyond them: `429 RATE_LIMITED` with `Retry-After` and `RateLimit-*` headers.\n\nMoney is always integer minor units: `{\"amountMinor\": 25800, \"currency\": \"USD\"}` is 258.00 USD.",
+    "license" : {
+      "name" : "MIT"
+    },
+    "title" : "Payment Service API",
+    "version" : "v1"
+  },
+  "openapi" : "3.0.1",
+  "paths" : {
+    "/api/v1/internal/payments/captured" : {
+      "get" : {
+        "operationId" : "captured",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "olderThan",
+          "required" : false,
+          "schema" : {
+            "default" : "PT2M",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 100,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/Captured"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "At most `limit` payments (at most 500)"
+          }
+        },
+        "summary" : "Payments captured more than `olderThan` ago, oldest first",
+        "tags" : [ "Internal payments" ]
+      }
+    },
+    "/api/v1/payments" : {
+      "get" : {
+        "operationId" : "forBooking",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "bookingId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/PaymentView"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "List the payment attempts of a booking, newest first",
+        "tags" : [ "Payments" ]
+      },
+      "post" : {
+        "operationId" : "authorize",
+        "parameters" : [ {
+          "description" : "A new random value (a UUID) per logical operation. Repeat it, with the same body, to retry safely: the operation runs at most once.",
+          "example" : "5b0b8a0e-7c62-4d43-9f55-1f1f0c3c7a11",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AuthorizePaymentRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "Decided: AUTHORIZED or DECLINED",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "AUTH_UNKNOWN: the gateway has not said; repeat",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/payments",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  },
+                  "PAYMENT_IN_PROGRESS" : {
+                    "summary" : "Payment in progress",
+                    "value" : {
+                      "code" : "PAYMENT_IN_PROGRESS",
+                      "detail" : "A payment attempt for this booking is in flight.",
+                      "instance" : "/api/v1/payments",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Payment in progress",
+                      "type" : "https://api.example.com/errors/payment-in-progress"
+                    }
+                  },
+                  "REQUEST_IN_PROGRESS" : {
+                    "summary" : "Request in progress",
+                    "value" : {
+                      "code" : "REQUEST_IN_PROGRESS",
+                      "detail" : "A request with this key is still running; retry later.",
+                      "instance" : "/api/v1/payments",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 409,
+                      "title" : "Request in progress",
+                      "type" : "https://api.example.com/errors/request-in-progress"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "PAYMENT_IN_PROGRESS, INVALID_STATE, REQUEST_IN_PROGRESS",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "422" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "IDEMPOTENCY_KEY_MISMATCH" : {
+                    "summary" : "Idempotency key reused",
+                    "value" : {
+                      "code" : "IDEMPOTENCY_KEY_MISMATCH",
+                      "detail" : "This key was used for a different request.",
+                      "instance" : "/api/v1/payments",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 422,
+                      "title" : "Idempotency key reused",
+                      "type" : "https://api.example.com/errors/idempotency-key-mismatch"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "IDEMPOTENCY_KEY_MISMATCH"
+          }
+        },
+        "summary" : "Authorize a payment for a booking (phase one)",
+        "tags" : [ "Payments" ]
+      }
+    },
+    "/api/v1/payments/webhooks/gateway" : {
+      "post" : {
+        "operationId" : "receive",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Gateway-Signature",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The signature holds; the event is recorded once"
+          },
+          "401" : {
+            "description" : "The Gateway-Signature header is missing, wrong or more than 5 minutes old"
+          }
+        },
+        "summary" : "Receive a signed gateway event",
+        "tags" : [ "Webhooks" ]
+      }
+    },
+    "/api/v1/payments/{id}" : {
+      "get" : {
+        "operationId" : "get",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PaymentView"
+                }
+              }
+            },
+            "description" : "The payment"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/payments/{id}",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          }
+        },
+        "summary" : "Get a payment with the history of its gateway calls",
+        "tags" : [ "Payments" ]
+      }
+    },
+    "/api/v1/payments/{id}/capture" : {
+      "post" : {
+        "operationId" : "capture",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "description" : "A new random value (a UUID) per logical operation. Repeat it, with the same body, to retry safely: the operation runs at most once.",
+          "example" : "5b0b8a0e-7c62-4d43-9f55-1f1f0c3c7a11",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "CAPTURED, or FAILED if the gateway refused",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "CAPTURING: the gateway has not said; repeat",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/payments/{id}/capture",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/payments/{id}/capture",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  },
+                  "REQUEST_IN_PROGRESS" : {
+                    "summary" : "Request in progress",
+                    "value" : {
+                      "code" : "REQUEST_IN_PROGRESS",
+                      "detail" : "A request with this key is still running; retry later.",
+                      "instance" : "/api/v1/payments/{id}/capture",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 409,
+                      "title" : "Request in progress",
+                      "type" : "https://api.example.com/errors/request-in-progress"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE, REQUEST_IN_PROGRESS",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Capture an authorized payment (phase two)",
+        "tags" : [ "Payments" ]
+      }
+    },
+    "/api/v1/payments/{id}/refund" : {
+      "post" : {
+        "operationId" : "refund",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "description" : "A new random value (a UUID) per logical operation. Repeat it, with the same body, to retry safely: the operation runs at most once.",
+          "example" : "5b0b8a0e-7c62-4d43-9f55-1f1f0c3c7a11",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "REFUNDED",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "Not yet refunded at the gateway; repeat",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/payments/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/payments/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  },
+                  "REQUEST_IN_PROGRESS" : {
+                    "summary" : "Request in progress",
+                    "value" : {
+                      "code" : "REQUEST_IN_PROGRESS",
+                      "detail" : "A request with this key is still running; retry later.",
+                      "instance" : "/api/v1/payments/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 409,
+                      "title" : "Request in progress",
+                      "type" : "https://api.example.com/errors/request-in-progress"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE, REQUEST_IN_PROGRESS",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Give back the money of a captured payment",
+        "tags" : [ "Payments" ]
+      }
+    },
+    "/api/v1/payments/{id}/void" : {
+      "post" : {
+        "operationId" : "voidPayment",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "description" : "A new random value (a UUID) per logical operation. Repeat it, with the same body, to retry safely: the operation runs at most once.",
+          "example" : "5b0b8a0e-7c62-4d43-9f55-1f1f0c3c7a11",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "VOIDED",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "Not yet voided at the gateway; repeat",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/payments/{id}/void",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/payments/{id}/void",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  },
+                  "REQUEST_IN_PROGRESS" : {
+                    "summary" : "Request in progress",
+                    "value" : {
+                      "code" : "REQUEST_IN_PROGRESS",
+                      "detail" : "A request with this key is still running; retry later.",
+                      "instance" : "/api/v1/payments/{id}/void",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 409,
+                      "title" : "Request in progress",
+                      "type" : "https://api.example.com/errors/request-in-progress"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE, REQUEST_IN_PROGRESS",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Void an authorization that will not be captured",
+        "tags" : [ "Payments" ]
+      }
+    }
+  },
+  "servers" : [ {
+    "description" : "Payment Service, directly (internal, not routed by the gateway)",
+    "url" : "http://localhost:8003"
+  } ]
+}

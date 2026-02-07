@@ -162,6 +162,13 @@ class BookingController {
       description =
           "Your own, or the ones a partner made. Support and admins name the `userId` to list.")
   @ApiResponse(
+      responseCode = "200",
+      description = "A page of bookings; pass `nextCursor` as `cursor` for the next (none: last)")
+  @ApiResponse(
+      responseCode = "400",
+      description = "VALIDATION_FAILED: an invalid `cursor` or `limit`",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
       responseCode = "403",
       description = "FORBIDDEN: `userId` names someone else",
       content = @Content(mediaType = PROBLEM))

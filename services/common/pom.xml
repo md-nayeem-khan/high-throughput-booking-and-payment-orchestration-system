@@ -49,6 +49,13 @@
       <optional>true</optional>
     </dependency>
 
+    <!-- The shared parts of the OpenAPI documents; the services bring springdoc's UI starter -->
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-common</artifactId>
+      <optional>true</optional>
+    </dependency>
+
     <!-- The outbox is written with JDBC; services with a database bring their own -->
     <dependency>
       <groupId>org.springframework</groupId>
@@ -185,6 +192,23 @@
 
   <build>
     <plugins>
+      <!-- The services check their committed OpenAPI documents with OpenApiDocuments -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals>
+              <goal>test-jar</goal>
+            </goals>
+            <configuration>
+              <includes>
+                <include>com/booking/orchestration/common/openapi/OpenApiDocuments*</include>
+              </includes>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- The event classes are generated from src/main/avro -->
       <plugin>
         <groupId>org.apache.avro</groupId>

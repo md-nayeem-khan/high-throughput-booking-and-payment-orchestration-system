@@ -27,6 +27,8 @@ data:
   {{- end }}
   TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
   CORS_ALLOWED_ORIGINS: {{ .Values.config.corsAllowedOrigins | quote }}
+  SPRINGDOC_API_DOCS_ENABLED: {{ .Values.config.apiDocs | quote }}
+  SPRINGDOC_SWAGGER_UI_ENABLED: {{ .Values.config.apiDocs | quote }}
   {{- if .Values.auth.devToken.enabled }}
   JWT_PUBLIC_KEY_LOCATION: file:/dev-idp/public.pem
   {{- end }}

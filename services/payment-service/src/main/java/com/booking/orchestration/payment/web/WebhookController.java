@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.booking.orchestration.payment.gateway.PaymentGateway;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 
@@ -29,6 +30,12 @@ class WebhookController {
 
   @PostMapping("/gateway")
   @Operation(summary = "Receive a signed gateway event")
+  @ApiResponse(
+      responseCode = "200",
+      description = "The signature holds; the event is recorded once")
+  @ApiResponse(
+      responseCode = "401",
+      description = "The Gateway-Signature header is missing, wrong or more than 5 minutes old")
   ResponseEntity<Void> receive(
       @RequestBody String rawBody,
       @RequestHeader(value = "Gateway-Signature", required = false) String signature) {

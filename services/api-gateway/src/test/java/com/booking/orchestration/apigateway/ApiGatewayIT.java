@@ -48,6 +48,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.booking.orchestration.common.openapi.OpenApiDocuments;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
@@ -681,5 +682,22 @@ class ApiGatewayIT {
   private static String randomIp() {
     var id = UUID.randomUUID().getLeastSignificantBits();
     return "10." + (id & 255) + "." + (id >> 8 & 255) + "." + (id >> 16 & 255);
+  }
+
+  /** The committed docs/openapi/api-gateway.json is what the gateway publishes. */
+  @Test
+  void publishesTheCommittedOpenApiDocument() throws Exception {
+    var document =
+        http.get()
+            .uri("/v3/api-docs")
+            .headers(h -> h.setBearerAuth(IDP.tokenFor("user-" + UUID.randomUUID())))
+            .exchange()
+            .expectStatus()
+            .isOk()
+            .expectBody(String.class)
+            .returnResult()
+            .getResponseBody();
+
+    OpenApiDocuments.verify("api-gateway", document);
   }
 }

@@ -34,6 +34,9 @@ config:
   trustedProxies: 1
   # Comma-separated origins allowed to call the API from a browser; empty allows none
   corsAllowedOrigins: ""
+  # /v3/api-docs and /swagger-ui.html on every service (springdoc). Off in production: the documents
+  # are in docs/openapi, and a public map of the internal endpoints helps nobody but an attacker.
+  apiDocs: true
   # Any further variables for every service
   extra: {}
 

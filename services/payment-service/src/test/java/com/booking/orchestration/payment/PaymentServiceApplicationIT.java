@@ -14,6 +14,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.booking.orchestration.common.openapi.OpenApiDocuments;
+
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @AutoConfigureObservability(tracing = false)
 @Testcontainers
@@ -41,5 +43,14 @@ class PaymentServiceApplicationIT {
         .contains("name=\"paymentGateway\"")
         .contains("resilience4j_bulkhead_queue_capacity")
         .contains("resilience4j_retry_calls");
+  }
+
+  /** The committed docs/openapi/payment-service.json is what the service publishes. */
+  @Test
+  void publishesTheCommittedOpenApiDocument() throws Exception {
+    var document = http.getForEntity("/v3/api-docs", String.class);
+
+    assertThat(document.getStatusCode()).isEqualTo(HttpStatus.OK);
+    OpenApiDocuments.verify("payment-service", document.getBody());
   }
 }

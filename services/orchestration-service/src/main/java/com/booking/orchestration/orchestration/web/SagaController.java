@@ -32,6 +32,8 @@ import com.booking.orchestration.orchestration.saga.SagaRunner;
 import com.booking.orchestration.orchestration.saga.StartSaga;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 
@@ -42,22 +44,26 @@ import lombok.RequiredArgsConstructor;
 @RestController
 @RequestMapping("/api/v1/sagas")
 @RequiredArgsConstructor
-@Tag(name = "Sagas")
+@Tag(
+    name = "Sagas",
+    description = "Internal: not routed by the gateway; admins use /api/v1/admin/sagas")
 class SagaController {
 
   private final SagaCoordinator coordinator;
   private final SagaRunner runner;
 
   record StartRequest(
-      @NotNull UUID bookingId,
-      @NotBlank @Size(max = 100) String userId,
-      @NotBlank @Size(max = 100) String itemId,
-      @Positive int quantity,
-      @Positive long amountMinor,
-      @NotNull @Pattern(regexp = "[A-Z]{3}") String currency,
-      @NotBlank @Size(max = 255) String paymentToken,
-      @Size(max = 320) String email,
-      @Size(max = 32) String phone) {}
+      @Schema(example = "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90") @NotNull UUID bookingId,
+      @Schema(example = "user-7d1e") @NotBlank @Size(max = 100) String userId,
+      @Schema(example = "concert-2026-front-row") @NotBlank @Size(max = 100) String itemId,
+      @Schema(example = "2") @Positive int quantity,
+      @Schema(description = "Integer minor units", example = "25800") @Positive long amountMinor,
+      @Schema(example = "USD") @NotNull @Pattern(regexp = "[A-Z]{3}") String currency,
+      @Schema(example = "tok_visa_4242") @NotBlank @Size(max = 255) String paymentToken,
+      @Schema(description = "For the confirmation; stored encrypted", example = "ada@example.com")
+          @Size(max = 320)
+          String email,
+      @Schema(example = "+15555550100") @Size(max = 32) String phone) {}
 
   record StepView(
       String step,
@@ -107,6 +113,10 @@ class SagaController {
 
   @PostMapping
   @Operation(summary = "Start the payment saga of a booking (idempotent per booking)")
+  @ApiResponse(
+      responseCode = "202",
+      description = "Started; a repeat for the same booking returns the live saga")
+  @ApiResponse(responseCode = "400", description = "The request is invalid")
   ResponseEntity<SagaView> start(@Valid @RequestBody StartRequest request) {
     var saga =
         coordinator.start(
@@ -128,6 +138,8 @@ class SagaController {
 
   @GetMapping("/{id}")
   @Operation(summary = "Where a saga is, with the steps taken")
+  @ApiResponse(responseCode = "200", description = "The saga and its steps")
+  @ApiResponse(responseCode = "404", description = "No such saga")
   SagaView get(@PathVariable("id") UUID id) {
     var saga =
         coordinator
@@ -139,6 +151,9 @@ class SagaController {
   @PostMapping("/{id}/compensate")
   @ResponseStatus(HttpStatus.ACCEPTED)
   @Operation(summary = "Operator: undo a saga that waits in MANUAL_REVIEW")
+  @ApiResponse(responseCode = "202", description = "Compensation started: the saga is COMPENSATING")
+  @ApiResponse(responseCode = "404", description = "No such saga")
+  @ApiResponse(responseCode = "409", description = "The saga is not in MANUAL_REVIEW")
   Map<String, String> compensate(@PathVariable("id") UUID id) {
     try {
       coordinator.compensate(id);

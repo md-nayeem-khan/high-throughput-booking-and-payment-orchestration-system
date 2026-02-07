@@ -180,6 +180,7 @@ class PaymentController {
 
   @GetMapping("/{id}")
   @Operation(summary = "Get a payment with the history of its gateway calls")
+  @ApiResponse(responseCode = "200", description = "The payment")
   @ApiResponse(
       responseCode = "404",
       description = "NOT_FOUND",

@@ -10,36 +10,48 @@ import com.booking.orchestration.booking.domain.PaymentStatus;
 import com.booking.orchestration.booking.domain.StatusReason;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /** A booking as the API shows it. */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record BookingView(
-    UUID bookingId,
-    String userId,
-    String bookedBy,
+    @Schema(example = "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90") UUID bookingId,
+    @Schema(example = "user-7d1e") String userId,
+    @Schema(description = "The partner that made the booking, if one did", example = "partner-acme")
+        String bookedBy,
     BookingStatus status,
-    StatusReason statusReason,
-    String itemId,
-    int quantity,
-    Money amount,
-    Instant expiresAt,
-    Instant createdAt,
+    @Schema(description = "Why the booking ended, when it has") StatusReason statusReason,
+    @Schema(example = "concert-2026-front-row") String itemId,
+    @Schema(example = "2") int quantity,
+    @Schema(description = "Not yet known while QUEUED") Money amount,
+    @Schema(
+            description = "When the hold ends unless paid for; not yet known while QUEUED",
+            example = "2026-08-03T12:10:00Z")
+        Instant expiresAt,
+    @Schema(example = "2026-08-03T12:00:00Z") Instant createdAt,
     PaymentStatus paymentStatus,
-    int paymentAttemptsRemaining,
+    @Schema(example = "3") int paymentAttemptsRemaining,
     Links links,
-    Item item,
-    List<String> missing) {
+    @Schema(description = "Only with ?include=item") Item item,
+    @Schema(description = "Parts asked for that could not be included", example = "[\"item\"]")
+        List<String> missing) {
 
   public BookingView {
     missing = missing == null ? null : List.copyOf(missing);
   }
 
   /** Live availability of the booked item; shown on request, and only if inventory answers. */
-  public record Item(int available, boolean stale) {}
+  public record Item(@Schema(example = "412") int available, boolean stale) {}
 
-  public record Money(long amountMinor, String currency) {}
+  /** Integer minor units: 25800 USD is 258.00 USD. */
+  public record Money(
+      @Schema(example = "25800") long amountMinor, @Schema(example = "USD") String currency) {}
 
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Links(String self, String payment) {}
+  public record Links(
+      @Schema(example = "/api/v1/bookings/0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90") String self,
+      @Schema(example = "/api/v1/bookings/0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90/payment")
+          String payment) {}
 
   public static BookingView of(Booking booking) {
     var self = "/api/v1/bookings/" + booking.getId();

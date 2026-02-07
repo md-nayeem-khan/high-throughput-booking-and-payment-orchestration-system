@@ -14,6 +14,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.booking.orchestration.common.openapi.OpenApiDocuments;
+
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @AutoConfigureObservability(tracing = false)
 @Testcontainers
@@ -30,5 +32,14 @@ class OrchestrationServiceApplicationIT {
 
     assertThat(metrics.getStatusCode()).isEqualTo(HttpStatus.OK);
     assertThat(metrics.getBody()).contains("hikaricp_connections_max");
+  }
+
+  /** The committed docs/openapi/orchestration-service.json is what the service publishes. */
+  @Test
+  void publishesTheCommittedOpenApiDocument() throws Exception {
+    var document = http.getForEntity("/v3/api-docs", String.class);
+
+    assertThat(document.getStatusCode()).isEqualTo(HttpStatus.OK);
+    OpenApiDocuments.verify("orchestration-service", document.getBody());
   }
 }

@@ -12,6 +12,8 @@ global:
 
 config:
   springProfiles: json
+  # The API documents are in docs/openapi; production does not serve them
+  apiDocs: false
   tracing:
     sampleRate: "0.1"
     otlpEndpoint: http://jaeger-collector.monitoring:4318/v1/traces

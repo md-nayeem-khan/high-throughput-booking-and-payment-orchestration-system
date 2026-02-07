@@ -1,0 +1,219 @@
+{
+  "components" : {
+    "headers" : {
+      "Idempotent-Replay" : {
+        "description" : "`true` when this is the stored response of an earlier request with the same Idempotency-Key",
+        "schema" : {
+          "type" : "boolean"
+        }
+      },
+      "Retry-After" : {
+        "description" : "Seconds to wait before repeating the request",
+        "schema" : {
+          "example" : 2,
+          "format" : "int32",
+          "type" : "integer"
+        }
+      }
+    },
+    "schemas" : {
+      "AttemptView" : {
+        "properties" : {
+          "at" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "attempt" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "error" : {
+            "type" : "string"
+          },
+          "outcome" : {
+            "type" : "string"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "providerMessageId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "NotificationView" : {
+        "properties" : {
+          "attempts" : {
+            "items" : {
+              "$ref" : "#/components/schemas/AttemptView"
+            },
+            "type" : "array"
+          },
+          "bookingId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "channel" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "eventId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "recipient" : {
+            "type" : "string"
+          },
+          "sentAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "userId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Problem" : {
+        "description" : "An error, as RFC 7807 problem details",
+        "properties" : {
+          "booking" : {
+            "description" : "INVALID_STATE from the Booking Service: the booking as it is now",
+            "type" : "object"
+          },
+          "code" : {
+            "description" : "Machine-stable error code: the part of the error to program against",
+            "enum" : [ "VALIDATION_FAILED", "IDEMPOTENCY_KEY_REQUIRED", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "SOLD_OUT", "INVALID_STATE", "REQUEST_IN_PROGRESS", "PAYMENT_IN_PROGRESS", "HOLD_LIMIT_EXCEEDED", "PRECONDITION_FAILED", "IDEMPOTENCY_KEY_MISMATCH", "RATE_LIMITED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE" ],
+            "type" : "string"
+          },
+          "detail" : {
+            "description" : "What happened, for people",
+            "type" : "string"
+          },
+          "instance" : {
+            "description" : "The request path",
+            "format" : "uri-reference",
+            "type" : "string"
+          },
+          "requestId" : {
+            "description" : "The request's X-Request-Id; quote it to support",
+            "type" : "string"
+          },
+          "retryable" : {
+            "description" : "Whether the same request may succeed later (after Retry-After)",
+            "type" : "boolean"
+          },
+          "status" : {
+            "description" : "The HTTP status",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "title" : {
+            "description" : "Short, human-readable; may change",
+            "type" : "string"
+          },
+          "type" : {
+            "description" : "Identifies the kind of problem; one per code",
+            "format" : "uri",
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "status", "title", "type" ],
+        "type" : "object"
+      }
+    }
+  },
+  "externalDocs" : {
+    "description" : "The API contract",
+    "url" : "https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/api-contract.md"
+  },
+  "info" : {
+    "description" : "The history of the notifications sent; internal.\n\n### Authentication\n\nPublic endpoints take `Authorization: Bearer <access token>` (OAuth2/OIDC, 15 minutes). Get one from the gateway at `POST /api/v1/auth/token`, renew it at `POST /api/v1/auth/refresh`. Roles come from the token's `roles` claim (`USER`, `PARTNER`, `SUPPORT`, `ADMIN`). A role that does not allow the call gives `403 FORBIDDEN`; a resource you may not see gives `404 NOT_FOUND`.\n\nEndpoints marked *Internal* are not routed by the gateway and take no token: only other services inside the mesh can reach them.\n\n### Idempotency\n\nEvery mutating call except sign-in and the webhook needs an `Idempotency-Key` header: a fresh random value (a UUID) per logical operation, at most 100 characters.\n\n| You send | You get |\n|---|---|\n| a new key | the operation runs; the response is stored for 7 days |\n| the same key and body again, after it finished | the stored response, with `Idempotent-Replay: true` |\n| the same key while the first call still runs | `409 REQUEST_IN_PROGRESS` with `Retry-After`: retry with the same key |\n| the same key with another body | `422 IDEMPOTENCY_KEY_MISMATCH` |\n| no key | `400 IDEMPOTENCY_KEY_REQUIRED` |\n\nAfter a timeout, a `5xx` or a `429`, retry with the **same** key (exponential backoff with jitter: 1 s, 2 s, 4 s … at most 30 s, 5 attempts). Never reuse a key for another operation.\n\n### Errors\n\nEvery error is `application/problem+json` (RFC 7807, schema `Problem`). Program against `code`, not `title` or `detail`. `retryable` says whether the same request may succeed later; when it may, `Retry-After` says when.\n\n### Rate limits\n\nPer user 100 requests a minute (a partner 6 000), per IP 10 000, sign-in 20 per IP. Beyond them: `429 RATE_LIMITED` with `Retry-After` and `RateLimit-*` headers.\n\nMoney is always integer minor units: `{\"amountMinor\": 25800, \"currency\": \"USD\"}` is 258.00 USD.",
+    "license" : {
+      "name" : "MIT"
+    },
+    "title" : "Notification Service API",
+    "version" : "v1"
+  },
+  "openapi" : "3.0.1",
+  "paths" : {
+    "/api/v1/notifications" : {
+      "get" : {
+        "operationId" : "history",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "userId",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "bookingId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 50,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/NotificationView"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "The notifications, recipients masked, with every delivery attempt"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/NotificationView"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "Neither or both of userId and bookingId"
+          }
+        },
+        "summary" : "The notifications of a user or of a booking, newest first",
+        "tags" : [ "Notifications" ]
+      }
+    }
+  },
+  "servers" : [ {
+    "description" : "Notification Service, directly (internal, not routed by the gateway)",
+    "url" : "http://localhost:8005"
+  } ]
+}

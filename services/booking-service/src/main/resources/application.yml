@@ -61,6 +61,13 @@ management:
         include: health,prometheus,metrics,info
 
 platform:
+  # Where the API document says the API is; the first is the one "Try it out" and the ZAP scan use
+  openapi:
+    servers:
+      - url: ${OPENAPI_SERVER_URL:http://localhost:8001}
+        description: Booking Service, directly (the internal endpoints)
+      - url: ${OPENAPI_GATEWAY_URL:http://localhost:8000}
+        description: Through the API gateway (the public endpoints)
   events:
     outbox:
       enabled: true

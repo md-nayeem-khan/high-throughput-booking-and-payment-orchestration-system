@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.booking.orchestration.payment.service.PaymentService;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 
@@ -36,6 +37,7 @@ class InternalPaymentController {
 
   @GetMapping("/captured")
   @Operation(summary = "Payments captured more than `olderThan` ago, oldest first")
+  @ApiResponse(responseCode = "200", description = "At most `limit` payments (at most 500)")
   List<Captured> captured(
       @RequestParam(name = "olderThan", defaultValue = "PT2M") Duration olderThan,
       @RequestParam(name = "limit", defaultValue = "100") int limit) {

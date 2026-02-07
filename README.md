@@ -215,6 +215,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [Payment Orchestration](architecture/payment-orchestration.md) | Saga pivot, key lifecycle + crash matrix, webhooks, reconciliation, ledger |
 | [Sequence Diagrams](architecture/sequence-diagrams.md) | Six Mermaid flows incl. expiry interlock and crash recovery |
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
+| [API Documentation](docs/api-documentation.md) | The OpenAPI documents (`docs/openapi`, checked against the code), Swagger UI, the Postman collection, client idempotency guidelines, the ADRs behind the API |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
 | [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts, tracing, structured logs and the ELK stack |
 | [PCI-DSS and security audit](docs/pci-dss.md) | No card data (tokenization, brand and last 4 only), webhook signatures, measures per PCI-DSS requirement, the CI security scans, the penetration-test scope and runbook, SOC 2 and ISO 27001 to-dos |

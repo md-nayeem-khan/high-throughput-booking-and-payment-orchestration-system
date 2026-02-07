@@ -1,0 +1,1225 @@
+{
+  "components" : {
+    "headers" : {
+      "Idempotent-Replay" : {
+        "description" : "`true` when this is the stored response of an earlier request with the same Idempotency-Key",
+        "schema" : {
+          "type" : "boolean"
+        }
+      },
+      "Retry-After" : {
+        "description" : "Seconds to wait before repeating the request",
+        "schema" : {
+          "example" : 2,
+          "format" : "int32",
+          "type" : "integer"
+        }
+      }
+    },
+    "schemas" : {
+      "BookingView" : {
+        "properties" : {
+          "amount" : {
+            "$ref" : "#/components/schemas/Money"
+          },
+          "bookedBy" : {
+            "description" : "The partner that made the booking, if one did",
+            "example" : "partner-acme",
+            "type" : "string"
+          },
+          "bookingId" : {
+            "example" : "0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90",
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "example" : "2026-08-03T12:00:00Z",
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "description" : "When the hold ends unless paid for; not yet known while QUEUED",
+            "example" : "2026-08-03T12:10:00Z",
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "item" : {
+            "$ref" : "#/components/schemas/Item"
+          },
+          "itemId" : {
+            "example" : "concert-2026-front-row",
+            "type" : "string"
+          },
+          "links" : {
+            "$ref" : "#/components/schemas/Links"
+          },
+          "missing" : {
+            "description" : "Parts asked for that could not be included",
+            "example" : [ "item" ],
+            "items" : {
+              "description" : "Parts asked for that could not be included",
+              "example" : "[\"item\"]",
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "paymentAttemptsRemaining" : {
+            "example" : 3,
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "paymentStatus" : {
+            "enum" : [ "NONE", "PROCESSING", "DECLINED", "CONFIRMED", "REFUNDED" ],
+            "type" : "string"
+          },
+          "quantity" : {
+            "example" : 2,
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "status" : {
+            "enum" : [ "QUEUED", "PENDING_PAYMENT", "CONFIRMED", "COMPLETED", "CANCELLED", "EXPIRED" ],
+            "type" : "string"
+          },
+          "statusReason" : {
+            "description" : "Why the booking ended, when it has",
+            "enum" : [ "USER_CANCELLED", "TIMEOUT", "STALE_PENDING", "PAYMENT_ATTEMPTS_EXHAUSTED", "QUEUE_TIMEOUT", "SOLD_OUT", "REFUNDED" ],
+            "type" : "string"
+          },
+          "userId" : {
+            "example" : "user-7d1e",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CreateBookingRequest" : {
+        "properties" : {
+          "itemId" : {
+            "example" : "concert-2026-front-row",
+            "pattern" : "[A-Za-z0-9][A-Za-z0-9._-]{0,99}",
+            "type" : "string"
+          },
+          "quantity" : {
+            "example" : 2,
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "userId" : {
+            "description" : "Partners only: the user the booking is made for",
+            "example" : "user-7d1e",
+            "maxLength" : 100,
+            "minLength" : 1,
+            "type" : "string"
+          }
+        },
+        "required" : [ "itemId", "quantity" ],
+        "type" : "object"
+      },
+      "Item" : {
+        "description" : "Only with ?include=item",
+        "properties" : {
+          "available" : {
+            "example" : 412,
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "stale" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "Links" : {
+        "properties" : {
+          "payment" : {
+            "example" : "/api/v1/bookings/0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90/payment",
+            "type" : "string"
+          },
+          "self" : {
+            "example" : "/api/v1/bookings/0b6f6e5e-3c1a-4f0e-9d7a-6f2b1c8e4a90",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Money" : {
+        "description" : "Not yet known while QUEUED",
+        "properties" : {
+          "amountMinor" : {
+            "example" : 25800,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
+            "example" : "USD",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Page" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/BookingView"
+            },
+            "type" : "array"
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Problem" : {
+        "description" : "An error, as RFC 7807 problem details",
+        "properties" : {
+          "booking" : {
+            "description" : "INVALID_STATE from the Booking Service: the booking as it is now",
+            "type" : "object"
+          },
+          "code" : {
+            "description" : "Machine-stable error code: the part of the error to program against",
+            "enum" : [ "VALIDATION_FAILED", "IDEMPOTENCY_KEY_REQUIRED", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "SOLD_OUT", "INVALID_STATE", "REQUEST_IN_PROGRESS", "PAYMENT_IN_PROGRESS", "HOLD_LIMIT_EXCEEDED", "PRECONDITION_FAILED", "IDEMPOTENCY_KEY_MISMATCH", "RATE_LIMITED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE" ],
+            "type" : "string"
+          },
+          "detail" : {
+            "description" : "What happened, for people",
+            "type" : "string"
+          },
+          "instance" : {
+            "description" : "The request path",
+            "format" : "uri-reference",
+            "type" : "string"
+          },
+          "requestId" : {
+            "description" : "The request's X-Request-Id; quote it to support",
+            "type" : "string"
+          },
+          "retryable" : {
+            "description" : "Whether the same request may succeed later (after Retry-After)",
+            "type" : "boolean"
+          },
+          "status" : {
+            "description" : "The HTTP status",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "title" : {
+            "description" : "Short, human-readable; may change",
+            "type" : "string"
+          },
+          "type" : {
+            "description" : "Identifies the kind of problem; one per code",
+            "format" : "uri",
+            "type" : "string"
+          }
+        },
+        "required" : [ "code", "status", "title", "type" ],
+        "type" : "object"
+      }
+    },
+    "securitySchemes" : {
+      "bearer" : {
+        "bearerFormat" : "JWT",
+        "scheme" : "bearer",
+        "type" : "http"
+      }
+    }
+  },
+  "externalDocs" : {
+    "description" : "The API contract",
+    "url" : "https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/api-contract.md"
+  },
+  "info" : {
+    "description" : "### Authentication\n\nPublic endpoints take `Authorization: Bearer <access token>` (OAuth2/OIDC, 15 minutes). Get one from the gateway at `POST /api/v1/auth/token`, renew it at `POST /api/v1/auth/refresh`. Roles come from the token's `roles` claim (`USER`, `PARTNER`, `SUPPORT`, `ADMIN`). A role that does not allow the call gives `403 FORBIDDEN`; a resource you may not see gives `404 NOT_FOUND`.\n\nEndpoints marked *Internal* are not routed by the gateway and take no token: only other services inside the mesh can reach them.\n\n### Idempotency\n\nEvery mutating call except sign-in and the webhook needs an `Idempotency-Key` header: a fresh random value (a UUID) per logical operation, at most 100 characters.\n\n| You send | You get |\n|---|---|\n| a new key | the operation runs; the response is stored for 7 days |\n| the same key and body again, after it finished | the stored response, with `Idempotent-Replay: true` |\n| the same key while the first call still runs | `409 REQUEST_IN_PROGRESS` with `Retry-After`: retry with the same key |\n| the same key with another body | `422 IDEMPOTENCY_KEY_MISMATCH` |\n| no key | `400 IDEMPOTENCY_KEY_REQUIRED` |\n\nAfter a timeout, a `5xx` or a `429`, retry with the **same** key (exponential backoff with jitter: 1 s, 2 s, 4 s … at most 30 s, 5 attempts). Never reuse a key for another operation.\n\n### Errors\n\nEvery error is `application/problem+json` (RFC 7807, schema `Problem`). Program against `code`, not `title` or `detail`. `retryable` says whether the same request may succeed later; when it may, `Retry-After` says when.\n\n### Rate limits\n\nPer user 100 requests a minute (a partner 6 000), per IP 10 000, sign-in 20 per IP. Beyond them: `429 RATE_LIMITED` with `Retry-After` and `RateLimit-*` headers.\n\nMoney is always integer minor units: `{\"amountMinor\": 25800, \"currency\": \"USD\"}` is 258.00 USD.",
+    "license" : {
+      "name" : "MIT"
+    },
+    "title" : "Booking Service API",
+    "version" : "v1"
+  },
+  "openapi" : "3.0.1",
+  "paths" : {
+    "/api/v1/bookings" : {
+      "get" : {
+        "description" : "Your own, or the ones a partner made. Support and admins name the `userId` to list.",
+        "operationId" : "list",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "userId",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "minLength" : 1,
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 50,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Page"
+                }
+              }
+            },
+            "description" : "A page of bookings; pass `nextCursor` as `cursor` for the next (none: last)"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "VALIDATION_FAILED" : {
+                    "summary" : "Invalid request",
+                    "value" : {
+                      "code" : "VALIDATION_FAILED",
+                      "detail" : "quantity must be greater than 0",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 400,
+                      "title" : "Invalid request",
+                      "type" : "https://api.example.com/errors/validation-failed"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "VALIDATION_FAILED: an invalid `cursor` or `limit`"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "FORBIDDEN" : {
+                    "summary" : "Not allowed",
+                    "value" : {
+                      "code" : "FORBIDDEN",
+                      "detail" : "Your role does not allow this.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 403,
+                      "title" : "Not allowed",
+                      "type" : "https://api.example.com/errors/forbidden"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "FORBIDDEN: `userId` names someone else"
+          }
+        },
+        "summary" : "List bookings, newest first",
+        "tags" : [ "Bookings" ]
+      },
+      "post" : {
+        "description" : "A partner books for one of its users, named by `userId`.",
+        "operationId" : "create",
+        "parameters" : [ {
+          "description" : "A new random value (a UUID) per logical operation. Repeat it, with the same body, to retry safely: the operation runs at most once.",
+          "example" : "5b0b8a0e-7c62-4d43-9f55-1f1f0c3c7a11",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateBookingRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "Held",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "Queued: inventory is unreachable; the hold is made when it returns",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "IDEMPOTENCY_KEY_REQUIRED" : {
+                    "summary" : "Idempotency key required",
+                    "value" : {
+                      "code" : "IDEMPOTENCY_KEY_REQUIRED",
+                      "detail" : "Send an Idempotency-Key header.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 400,
+                      "title" : "Idempotency key required",
+                      "type" : "https://api.example.com/errors/idempotency-key-required"
+                    }
+                  },
+                  "VALIDATION_FAILED" : {
+                    "summary" : "Invalid request",
+                    "value" : {
+                      "code" : "VALIDATION_FAILED",
+                      "detail" : "quantity must be greater than 0",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 400,
+                      "title" : "Invalid request",
+                      "type" : "https://api.example.com/errors/validation-failed"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "FORBIDDEN" : {
+                    "summary" : "Not allowed",
+                    "value" : {
+                      "code" : "FORBIDDEN",
+                      "detail" : "Your role does not allow this.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 403,
+                      "title" : "Not allowed",
+                      "type" : "https://api.example.com/errors/forbidden"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "FORBIDDEN: `userId` was given by a caller that is not a partner"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND: no such item"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "HOLD_LIMIT_EXCEEDED" : {
+                    "summary" : "Hold limit reached",
+                    "value" : {
+                      "code" : "HOLD_LIMIT_EXCEEDED",
+                      "detail" : "You already hold 3 bookings.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Hold limit reached",
+                      "type" : "https://api.example.com/errors/hold-limit-exceeded"
+                    }
+                  },
+                  "REQUEST_IN_PROGRESS" : {
+                    "summary" : "Request in progress",
+                    "value" : {
+                      "code" : "REQUEST_IN_PROGRESS",
+                      "detail" : "A request with this key is still running; retry later.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 409,
+                      "title" : "Request in progress",
+                      "type" : "https://api.example.com/errors/request-in-progress"
+                    }
+                  },
+                  "SOLD_OUT" : {
+                    "summary" : "Insufficient inventory",
+                    "value" : {
+                      "code" : "SOLD_OUT",
+                      "detail" : "Requested 2 units of concert-2026; 0 available.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Insufficient inventory",
+                      "type" : "https://api.example.com/errors/sold-out"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SOLD_OUT, HOLD_LIMIT_EXCEEDED, REQUEST_IN_PROGRESS",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "422" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "IDEMPOTENCY_KEY_MISMATCH" : {
+                    "summary" : "Idempotency key reused",
+                    "value" : {
+                      "code" : "IDEMPOTENCY_KEY_MISMATCH",
+                      "detail" : "This key was used for a different request.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 422,
+                      "title" : "Idempotency key reused",
+                      "type" : "https://api.example.com/errors/idempotency-key-mismatch"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "IDEMPOTENCY_KEY_MISMATCH"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "SERVICE_UNAVAILABLE" : {
+                    "summary" : "Service unavailable",
+                    "value" : {
+                      "code" : "SERVICE_UNAVAILABLE",
+                      "detail" : "The service is busy; try again shortly.",
+                      "instance" : "/api/v1/bookings",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 503,
+                      "title" : "Service unavailable",
+                      "type" : "https://api.example.com/errors/service-unavailable"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SERVICE_UNAVAILABLE",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Hold inventory and create a booking awaiting payment",
+        "tags" : [ "Bookings" ]
+      }
+    },
+    "/api/v1/bookings/{id}" : {
+      "get" : {
+        "description" : "Users see their own bookings, partners those they made, support and admins all.",
+        "operationId" : "get",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "include",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Authorization",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "The booking; ETag is its version"
+          },
+          "206" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "include=item was asked for but inventory could not answer: `missing` lists it"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/bookings/{id}",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          }
+        },
+        "summary" : "Get a booking; poll this for the payment outcome",
+        "tags" : [ "Bookings" ]
+      }
+    },
+    "/api/v1/bookings/{id}/cancel" : {
+      "post" : {
+        "operationId" : "cancel",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "description" : "A new random value (a UUID) per logical operation. Repeat it, with the same body, to retry safely: the operation runs at most once.",
+          "example" : "5b0b8a0e-7c62-4d43-9f55-1f1f0c3c7a11",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        }, {
+          "description" : "The ETag of the booking as you last saw it; the call fails with 412 if it has changed since",
+          "example" : "\"3\"",
+          "in" : "header",
+          "name" : "If-Match",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "Cancelled",
+            "headers" : {
+              "Idempotent-Replay" : {
+                "$ref" : "#/components/headers/Idempotent-Replay"
+              }
+            }
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "FORBIDDEN" : {
+                    "summary" : "Not allowed",
+                    "value" : {
+                      "code" : "FORBIDDEN",
+                      "detail" : "Your role does not allow this.",
+                      "instance" : "/api/v1/bookings/{id}/cancel",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 403,
+                      "title" : "Not allowed",
+                      "type" : "https://api.example.com/errors/forbidden"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "FORBIDDEN"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/bookings/{id}/cancel",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/bookings/{id}/cancel",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  },
+                  "PAYMENT_IN_PROGRESS" : {
+                    "summary" : "Payment in progress",
+                    "value" : {
+                      "code" : "PAYMENT_IN_PROGRESS",
+                      "detail" : "A payment attempt for this booking is in flight.",
+                      "instance" : "/api/v1/bookings/{id}/cancel",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Payment in progress",
+                      "type" : "https://api.example.com/errors/payment-in-progress"
+                    }
+                  },
+                  "REQUEST_IN_PROGRESS" : {
+                    "summary" : "Request in progress",
+                    "value" : {
+                      "code" : "REQUEST_IN_PROGRESS",
+                      "detail" : "A request with this key is still running; retry later.",
+                      "instance" : "/api/v1/bookings/{id}/cancel",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 409,
+                      "title" : "Request in progress",
+                      "type" : "https://api.example.com/errors/request-in-progress"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE, PAYMENT_IN_PROGRESS, REQUEST_IN_PROGRESS",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "412" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "PRECONDITION_FAILED" : {
+                    "summary" : "Booking has changed",
+                    "value" : {
+                      "code" : "PRECONDITION_FAILED",
+                      "detail" : "If-Match names version 3; it is 4.",
+                      "instance" : "/api/v1/bookings/{id}/cancel",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 412,
+                      "title" : "Booking has changed",
+                      "type" : "https://api.example.com/errors/precondition-failed"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "PRECONDITION_FAILED: If-Match names another version"
+          }
+        },
+        "summary" : "Cancel a booking that is awaiting payment",
+        "tags" : [ "Bookings" ]
+      }
+    },
+    "/api/v1/bookings/{id}/refund" : {
+      "post" : {
+        "operationId" : "refund",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "Refunded: the booking is CANCELLED with reason REFUNDED"
+          },
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "The payment gateway has not confirmed the refund yet; repeat after Retry-After"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "FORBIDDEN" : {
+                    "summary" : "Not allowed",
+                    "value" : {
+                      "code" : "FORBIDDEN",
+                      "detail" : "Your role does not allow this.",
+                      "instance" : "/api/v1/bookings/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 403,
+                      "title" : "Not allowed",
+                      "type" : "https://api.example.com/errors/forbidden"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "FORBIDDEN"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/bookings/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/bookings/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE: the booking is not paid for"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "SERVICE_UNAVAILABLE" : {
+                    "summary" : "Service unavailable",
+                    "value" : {
+                      "code" : "SERVICE_UNAVAILABLE",
+                      "detail" : "The service is busy; try again shortly.",
+                      "instance" : "/api/v1/bookings/{id}/refund",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : true,
+                      "status" : 503,
+                      "title" : "Service unavailable",
+                      "type" : "https://api.example.com/errors/service-unavailable"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SERVICE_UNAVAILABLE",
+            "headers" : {
+              "Retry-After" : {
+                "$ref" : "#/components/headers/Retry-After"
+              }
+            }
+          }
+        },
+        "summary" : "Give back the money of a paid booking and cancel it (support, admin)",
+        "tags" : [ "Bookings" ]
+      }
+    },
+    "/api/v1/internal/bookings/{id}" : {
+      "get" : {
+        "operationId" : "find",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "The booking"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/internal/bookings/{id}",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          }
+        },
+        "security" : [ ],
+        "summary" : "Read a booking by id (reconciliation)",
+        "tags" : [ "Internal bookings" ]
+      }
+    },
+    "/api/v1/internal/bookings/{id}/confirm" : {
+      "post" : {
+        "operationId" : "confirm",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BookingView"
+                }
+              }
+            },
+            "description" : "Confirmed, also when already confirmed"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/internal/bookings/{id}/confirm",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/internal/bookings/{id}/confirm",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE: not awaiting payment"
+          }
+        },
+        "security" : [ ],
+        "summary" : "Mark the booking as paid for (saga step ConfirmBooking)",
+        "tags" : [ "Internal bookings" ]
+      }
+    },
+    "/api/v1/internal/bookings/{id}/expire" : {
+      "post" : {
+        "operationId" : "expire",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "Expired, its hold released"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "NOT_FOUND" : {
+                    "summary" : "Resource not found",
+                    "value" : {
+                      "code" : "NOT_FOUND",
+                      "detail" : "No booking 0b6f6e5e-… was found.",
+                      "instance" : "/api/v1/internal/bookings/{id}/expire",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 404,
+                      "title" : "Resource not found",
+                      "type" : "https://api.example.com/errors/not-found"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "examples" : {
+                  "INVALID_STATE" : {
+                    "summary" : "Invalid state",
+                    "value" : {
+                      "code" : "INVALID_STATE",
+                      "detail" : "The booking is CONFIRMED, not PENDING_PAYMENT.",
+                      "instance" : "/api/v1/internal/bookings/{id}/expire",
+                      "requestId" : "req-7f3a9c12",
+                      "retryable" : false,
+                      "status" : 409,
+                      "title" : "Invalid state",
+                      "type" : "https://api.example.com/errors/invalid-state"
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "INVALID_STATE: already paid for"
+          }
+        },
+        "security" : [ ],
+        "summary" : "End an unpaid booking (saga compensation)",
+        "tags" : [ "Internal bookings" ]
+      }
+    }
+  },
+  "security" : [ {
+    "bearer" : [ ]
+  } ],
+  "servers" : [ {
+    "description" : "Booking Service, directly (the internal endpoints)",
+    "url" : "http://localhost:8001"
+  }, {
+    "description" : "Through the API gateway (the public endpoints)",
+    "url" : "http://localhost:8000"
+  } ],
+  "tags" : [ {
+    "description" : "Internal: for the payment saga; not routed by the gateway, no token",
+    "name" : "Internal bookings"
+  } ]
+}

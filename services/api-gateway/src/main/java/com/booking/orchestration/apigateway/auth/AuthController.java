@@ -31,6 +31,8 @@ import com.booking.orchestration.apigateway.error.GatewayException;
 
 import io.netty.channel.ChannelOption;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
@@ -43,6 +45,8 @@ import reactor.netty.http.client.HttpClient;
 @RequestMapping("/api/v1/auth")
 @Tag(name = "Authentication")
 class AuthController {
+
+  private static final String PROBLEM = "application/problem+json";
 
   /** What a client gets of the provider's answer: the ID token and session state stay behind. */
   private static final List<String> TOKEN_FIELDS =
@@ -86,6 +90,27 @@ class AuthController {
 
   @PostMapping("/token")
   @Operation(summary = "Sign in: exchange a code, client credentials or a password for tokens")
+  @ApiResponse(responseCode = "200", description = "The tokens; Cache-Control: no-store")
+  @ApiResponse(
+      responseCode = "400",
+      description = "VALIDATION_FAILED: no usable grant in the body",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "401",
+      description = "UNAUTHENTICATED: the identity provider refused",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "404",
+      description = "NOT_FOUND: sign-in is not configured",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "429",
+      description = "RATE_LIMITED: 20 a minute per IP",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "503",
+      description = "SERVICE_UNAVAILABLE: the identity provider cannot be reached",
+      content = @Content(mediaType = PROBLEM))
   Mono<ResponseEntity<Map<String, Object>>> token(@Valid @RequestBody TokenRequest body) {
     var form = new LinkedMultiValueMap<String, String>();
     var clientId = properties.clientId();
@@ -122,6 +147,25 @@ class AuthController {
 
   @PostMapping("/refresh")
   @Operation(summary = "Get a new access token; the refresh token is replaced too")
+  @ApiResponse(
+      responseCode = "200",
+      description = "New tokens; the old refresh token stops working")
+  @ApiResponse(
+      responseCode = "400",
+      description = "VALIDATION_FAILED",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "401",
+      description = "UNAUTHENTICATED: the refresh token is expired, revoked or already used",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "429",
+      description = "RATE_LIMITED",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "503",
+      description = "SERVICE_UNAVAILABLE",
+      content = @Content(mediaType = PROBLEM))
   Mono<ResponseEntity<Map<String, Object>>> refresh(@Valid @RequestBody RefreshRequest body) {
     var form = new LinkedMultiValueMap<String, String>();
     form.add("grant_type", "refresh_token");
@@ -131,6 +175,19 @@ class AuthController {
 
   @PostMapping("/logout")
   @Operation(summary = "Sign out: the refresh token stops working at once")
+  @ApiResponse(responseCode = "204", description = "Signed out")
+  @ApiResponse(
+      responseCode = "400",
+      description = "VALIDATION_FAILED",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "404",
+      description = "NOT_FOUND: sign-out is not configured",
+      content = @Content(mediaType = PROBLEM))
+  @ApiResponse(
+      responseCode = "503",
+      description = "SERVICE_UNAVAILABLE",
+      content = @Content(mediaType = PROBLEM))
   Mono<ResponseEntity<Void>> logout(@Valid @RequestBody RefreshRequest body) {
     requireEnabled();
     if (!StringUtils.hasText(properties.revocationUri())) {
