@@ -165,7 +165,7 @@ severity: critical
 
 **Detection**: `pgbouncer_waiting_clients` and Hikari pending threads; P99 inflation.
 
-**Recovery**: fail fast (3 s acquire timeout) rather than convoying; identify the culprit (leak detection at 60 s hold; `pg_stat_activity` for long transactions — the runbook query in §10); kill offending queries; scale read replicas if the load is legitimate reads misrouted to the primary.
+**Recovery**: fail fast (3 s acquire timeout) rather than convoying; identify the culprit (leak detection at 60 s hold; `pg_stat_activity` for long transactions — [runbook §3](runbook.md#connection-pool-exhausted)); kill offending queries; scale read replicas if the load is legitimate reads misrouted to the primary.
 
 **Prevention — the arithmetic is designed, not discovered** ([capacity-and-slo.md §7](capacity-and-slo.md)): pods × Hikari ≤ PgBouncer `max_client_conn`; server pool 50 ≪ Postgres `max_connections 200`; statement timeout 3 s on OLTP paths; **no external calls inside DB transactions anywhere** (transaction-boundary rules, [data-model-and-flow.md](../architecture/data-model-and-flow.md)) — the classic cause of pool exhaustion is structurally absent.
 
@@ -299,32 +299,18 @@ Each level is a feature flag, flipped automatically by its trigger metric and ma
 
 ---
 
-## 10. Runbook: Common Commands
+## 10. Runbook
 
-```bash
-# Pods and health
-kubectl get pods -n booking-system
-kubectl logs -f deployment/orchestration-service --tail=100
-curl http://api-gateway:8010/actuator/health
+The commands for each failure above are in **[runbook.md](runbook.md)**, checked against the chart (namespace `booking-platform`, Argo Rollouts in staging and production):
 
-# Postgres: replication + long transactions
-psql -c "SELECT application_name, sync_state, replay_lag FROM pg_stat_replication;"
-psql -c "SELECT pid, now()-xact_start AS age, state, left(query,80) FROM pg_stat_activity
-         WHERE state <> 'idle' ORDER BY age DESC LIMIT 10;"
-
-# Outbox backlog per service
-psql -c "SELECT count(*), min(created_at) FROM outbox WHERE published_at IS NULL;"
-
-# Kafka: lag and DLTs
-kafka-consumer-groups --bootstrap-server kafka:9092 --describe --group orchestrator
-kafka-console-consumer --bootstrap-server kafka:9092 --topic saga-commands.payment.DLT --from-beginning
-
-# Stuck sagas (scheduled backoffs advance next_action_at, so they don't appear here)
-psql -c "SELECT id, booking_id, status, next_action_at FROM saga_instances
-         WHERE status NOT IN ('COMPLETED','COMPENSATED','AUTH_FAILED','MANUAL_REVIEW')
-         AND next_action_at < now() - interval '15 minutes';"
-```
+| Failure here | Runbook |
+|---|---|
+| §1 payments, §5 stuck sagas | [§7 Sagas and payments](runbook.md#7-sagas-and-payments) |
+| §3 poison messages, DLT redrive, outbox backlog | [§4 Kafka](runbook.md#4-kafka) |
+| §4 pool saturation, failover, long transactions | [§3 PostgreSQL](runbook.md#3-postgresql), [§5 Redis](runbook.md#5-redis) |
+| §8 a bad release or migration | [§6 Deployment rollback](runbook.md#6-deployment-rollback) |
+| Any of them, when it pages | [§1 Incident response](runbook.md#1-incident-response) |
 
 ## Related Documents
 
-[payment-orchestration.md](../architecture/payment-orchestration.md) · [capacity-and-slo.md](capacity-and-slo.md) · [architecture-decision-records.md](architecture-decision-records.md) · [sequence-diagrams.md](../architecture/sequence-diagrams.md)
+[runbook.md](runbook.md) · [payment-orchestration.md](../architecture/payment-orchestration.md) · [capacity-and-slo.md](capacity-and-slo.md) · [architecture-decision-records.md](architecture-decision-records.md) · [sequence-diagrams.md](../architecture/sequence-diagrams.md)

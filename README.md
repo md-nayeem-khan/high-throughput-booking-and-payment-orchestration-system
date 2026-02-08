@@ -222,6 +222,9 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [Security](docs/security.md) | OAuth2/OIDC with Keycloak, the roles and where they are checked; TLS 1.3 and Istio mTLS; field encryption and encrypted volumes; masking in logs; Vault with short-lived database users and an audit log |
 | [Deployment](docs/deployment.md) | The CI/CD pipeline, blue-green releases with Argo Rollouts, rollback, and what the environments need |
 | [Failure Scenarios](docs/failure-scenarios.md) | Per-scenario detection/recovery/alerts, degradation ladder, runbooks |
+| [Operations Runbook](docs/runbook.md) | Incident response (severity, roles, the first ten minutes, a decision tree), restarting services, PostgreSQL failover and backups, Kafka lag and dead letters, Redis, deployment rollback, sagas and payments, scheduled jobs: with the commands |
+| [Developer Guide](docs/developer-guide.md) | Onboarding: set up, run the platform locally, test, debug with traces and logs, deploy to staging |
+| [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes, local and in the cluster, and the FAQ |
 | [Architecture Decision Records (ADRs)](docs/architecture-decision-records.md) | 14 decisions with rejected alternatives and CAP/PACELC positions |
 | [Assumptions](docs/assumptions.md) | Business/technical/security assumptions the design depends on |
 | [Future Improvements](docs/future-improvements.md) | Roadmap: sub-pooling, sharding, multi-region, Temporal evaluation |
