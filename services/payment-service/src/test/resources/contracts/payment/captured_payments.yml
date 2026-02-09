@@ -1,4 +1,4 @@
-description: The reconciliation asks which payments were captured a while ago
+description: The reconciliation asks which payments were captured a while ago, from the oldest
 name: captured_payments
 request:
   method: GET
@@ -15,3 +15,4 @@ response:
       bookingId: "6c2f8e0a-0000-4000-8000-0000000000b1"
       amountMinor: 25800
       currency: USD
+      updatedAt: "2026-01-29T12:00:00Z"

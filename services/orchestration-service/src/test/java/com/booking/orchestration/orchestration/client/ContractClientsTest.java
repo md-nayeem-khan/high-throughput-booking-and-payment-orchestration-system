@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterAll;
@@ -118,8 +119,8 @@ class ContractClientsTest {
   }
 
   @Test
-  void paymentListsWhatWasCaptured() {
-    var captured = payment.capturedBefore(Duration.ofMinutes(2), 100);
+  void paymentListsWhatWasCapturedFromTheOldest() {
+    var captured = payment.capturedAfter(Duration.ofMinutes(2), null, 100);
 
     assertThat(captured)
         .containsExactly(
@@ -127,6 +128,17 @@ class ContractClientsTest {
                 UUID.fromString("6c2f8e0a-0000-4000-8000-0000000000c1"),
                 KNOWN_BOOKING,
                 25_800,
-                "USD"));
+                "USD",
+                Instant.parse("2026-01-29T12:00:00Z")));
+  }
+
+  @Test
+  void paymentListsWhatWasCapturedAfterACursor() {
+    var after =
+        new PaymentClient.Position(
+            Instant.parse("2026-01-29T12:00:00Z"),
+            UUID.fromString("6c2f8e0a-0000-4000-8000-0000000000c1"));
+
+    assertThat(payment.capturedAfter(Duration.ofMinutes(2), after, 100)).isEmpty();
   }
 }

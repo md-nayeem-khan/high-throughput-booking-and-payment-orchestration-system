@@ -22,8 +22,14 @@ LABEL org.opencontainers.image.title="booking-service" \
 WORKDIR /app
 COPY --from=build --chown=nonroot:nonroot /workspace/app.jar /app/app.jar
 
-# Sized by the container's memory limit; a JVM that runs out of memory exits, so it is restarted
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/urandom"
+# JVM (docs/performance.md):
+#  - G1 with a 100 ms pause goal, chosen explicitly: below 1792 MB or with one CPU the JVM picks the
+#    serial collector, whose pauses stop the whole service
+#  - heap sized by the container's memory limit (75 %), half of it from the start, so it does not
+#    grow by full collections under the first load
+#  - a JVM that runs out of memory exits, so it is restarted
+# The chart adds JDK_JAVA_OPTIONS (jvmOptions in values.yaml), such as the CPUs the JVM sizes for.
+ENV JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxGCPauseMillis=100 -XX:InitialRAMPercentage=50 -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/urandom"
 ENV GIT_SHA=${GIT_SHA}
 EXPOSE 8001
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \

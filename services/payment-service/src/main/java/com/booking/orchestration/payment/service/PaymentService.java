@@ -1,6 +1,7 @@
 package com.booking.orchestration.payment.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -300,12 +301,20 @@ public class PaymentService {
     return view(find(paymentId));
   }
 
-  /** Money taken more than `grace` ago: for the reconciliation, which asks what became of it. */
-  public List<Payment> capturedBefore(java.time.Duration grace, int limit) {
-    return payments.findByStatusAndUpdatedAtBeforeOrderByUpdatedAt(
-        PaymentStatus.CAPTURED,
-        clock.instant().minus(grace),
-        org.springframework.data.domain.Limit.of(limit));
+  /** Where a page of captured payments starts: after the one that changed at `updatedAt`. */
+  public record CapturedCursor(Instant updatedAt, UUID paymentId) {
+
+    /** Before every payment. */
+    public static final CapturedCursor START = new CapturedCursor(Instant.EPOCH, new UUID(0, 0));
+  }
+
+  /**
+   * Money taken more than `grace` ago, oldest first, after `cursor`: for the reconciliation, which
+   * asks what became of it and walks forward through them instead of rereading the oldest.
+   */
+  public List<Payment> capturedBefore(java.time.Duration grace, CapturedCursor cursor, int limit) {
+    return payments.findCapturedAfter(
+        clock.instant().minus(grace), cursor.updatedAt(), cursor.paymentId(), limit);
   }
 
   public List<PaymentView> forBooking(UUID bookingId) {

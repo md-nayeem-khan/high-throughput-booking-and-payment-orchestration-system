@@ -1,6 +1,7 @@
 package com.booking.orchestration.orchestration.client;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,11 +13,31 @@ public interface PaymentClient {
    */
   record Payment(UUID paymentId, String status) {}
 
-  /** A payment whose money was taken. */
-  record CapturedPayment(UUID paymentId, UUID bookingId, long amountMinor, String currency) {}
+  /** A payment whose money was taken, when it last changed. */
+  record CapturedPayment(
+      UUID paymentId, UUID bookingId, long amountMinor, String currency, Instant updatedAt) {
 
-  /** The payments captured more than `olderThan` ago, oldest first. */
-  List<CapturedPayment> capturedBefore(Duration olderThan, int limit);
+    /** The position of this payment in the list. */
+    public Position position() {
+      return new Position(updatedAt, paymentId);
+    }
+  }
+
+  /** A place in the list of captured payments, which is in (updatedAt, paymentId) order. */
+  record Position(Instant updatedAt, UUID paymentId) implements Comparable<Position> {
+
+    @Override
+    public int compareTo(Position other) {
+      var byTime = updatedAt.compareTo(other.updatedAt);
+      return byTime != 0 ? byTime : paymentId.compareTo(other.paymentId);
+    }
+  }
+
+  /**
+   * The payments captured more than `olderThan` ago, oldest first, after `after` (from the oldest
+   * if it is null).
+   */
+  List<CapturedPayment> capturedAfter(Duration olderThan, Position after, int limit);
 
   Payment authorize(
       String idempotencyKey,

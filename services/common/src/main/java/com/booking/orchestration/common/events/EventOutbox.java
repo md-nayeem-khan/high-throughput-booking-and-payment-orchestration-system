@@ -65,10 +65,28 @@ public class EventOutbox {
     return count == null ? 0 : count;
   }
 
-  /** Deletes what was sent more than `days` days ago. */
+  /** Rows one purge statement deletes: short transactions, no long lock on the table. */
+  static final int PURGE_BATCH = 5_000;
+
+  /**
+   * Deletes what was sent more than `days` days ago, {@link #PURGE_BATCH} rows at a time. Events
+   * are sent in id order, so the oldest ids are the ones to go: each batch walks the primary key
+   * from its start and stops after a batch, instead of scanning the whole table in one statement.
+   */
   public int purgePublished(int days) {
-    return jdbc.update(
-        "DELETE FROM outbox WHERE published_at IS NOT NULL AND published_at < ?",
-        Timestamp.from(clock.instant().minus(java.time.Duration.ofDays(days))));
+    var before = Timestamp.from(clock.instant().minus(java.time.Duration.ofDays(days)));
+    var removed = 0;
+    int batch;
+    do {
+      batch =
+          jdbc.update(
+              "DELETE FROM outbox WHERE id IN (SELECT id FROM outbox WHERE published_at IS NOT NULL"
+                  + " AND published_at < ? ORDER BY id LIMIT "
+                  + PURGE_BATCH
+                  + ")",
+              before);
+      removed += batch;
+    } while (batch == PURGE_BATCH);
+    return removed;
   }
 }

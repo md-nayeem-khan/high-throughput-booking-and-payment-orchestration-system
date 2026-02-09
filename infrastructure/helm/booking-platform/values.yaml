@@ -151,6 +151,10 @@ encryptedStorageClass:
 # PodDisruptionBudget and, with autoscaling, a HorizontalPodAutoscaler.
 serviceDefaults:
   replicas: 2
+  # Extra JVM options (JDK_JAVA_OPTIONS; the image sets G1, heap sizing: docs/performance.md).
+  # Without a CPU limit the JVM sees every core of the node and sizes its GC and fork-join threads
+  # for them; two matches the CPU these pods are given.
+  jvmOptions: "-XX:ActiveProcessorCount=2"
   resources:
     requests:
       cpu: 250m

@@ -88,9 +88,30 @@ public class IdempotencyStore {
         key);
   }
 
-  /** Keys are forgotten after 7 days. */
+  /** Rows one purge statement deletes: short transactions, no long lock on the table. */
+  static final int PURGE_BATCH = 5_000;
+
+  /**
+   * Keys are forgotten after 7 days, {@link #PURGE_BATCH} at a time: the oldest, read in order from
+   * the index on created_at (the order makes the planner use it), deleted by their row address. One
+   * statement for every expired key scanned the table and held its locks for over a minute.
+   *
+   * @return how many keys were removed
+   */
   @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1M")
-  public void purge() {
-    jdbc.update("DELETE FROM idempotency_keys WHERE created_at < now() - interval '7 days'");
+  public int purge() {
+    var removed = 0;
+    int batch;
+    do {
+      batch =
+          jdbc.update(
+              "DELETE FROM idempotency_keys WHERE ctid = ANY (ARRAY(SELECT ctid FROM"
+                  + " idempotency_keys WHERE created_at < now() - interval '7 days'"
+                  + " ORDER BY created_at LIMIT "
+                  + PURGE_BATCH
+                  + "))");
+      removed += batch;
+    } while (batch == PURGE_BATCH);
+    return removed;
   }
 }

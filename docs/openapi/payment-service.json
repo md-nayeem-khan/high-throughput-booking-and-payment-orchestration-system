@@ -237,6 +237,7 @@
   "paths" : {
     "/api/v1/internal/payments/captured" : {
       "get" : {
+        "description" : "In (updatedAt, paymentId) order. To read the next page, pass the last payment's `updatedAt` as `afterUpdatedAt` and its `paymentId` as `afterId`; without them the list starts at the oldest.",
         "operationId" : "captured",
         "parameters" : [ {
           "in" : "query",
@@ -255,6 +256,22 @@
             "format" : "int32",
             "type" : "integer"
           }
+        }, {
+          "in" : "query",
+          "name" : "afterUpdatedAt",
+          "required" : false,
+          "schema" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "afterId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -269,6 +286,9 @@
               }
             },
             "description" : "At most `limit` payments (at most 500)"
+          },
+          "400" : {
+            "description" : "`afterUpdatedAt` and `afterId` must be given together"
           }
         },
         "summary" : "Payments captured more than `olderThan` ago, oldest first",

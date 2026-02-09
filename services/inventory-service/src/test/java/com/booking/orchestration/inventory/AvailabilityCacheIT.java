@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import com.booking.orchestration.inventory.domain.InventoryRepository;
 import com.booking.orchestration.inventory.service.AvailabilityCache;
+import com.booking.orchestration.inventory.service.ItemPopularity;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -33,6 +34,7 @@ class AvailabilityCacheIT extends IntegrationTestBase {
 
   @Autowired MockMvc http;
   @Autowired AvailabilityCache availability;
+  @Autowired ItemPopularity popularity;
   @Autowired MeterRegistry meters;
   @SpyBean InventoryRepository items;
 
@@ -162,6 +164,8 @@ class AvailabilityCacheIT extends IntegrationTestBase {
           .andExpect(status().isOk());
     }
 
+    // The ranking is a materialized view: the reservations count once it is refreshed
+    assertThat(popularity.refresh()).isEqualTo(1);
     assertThat(items.mostBooked(1)).extracting("itemId").containsExactly(busy);
     assertThat(availability.warm(1000)).isGreaterThanOrEqualTo(2);
     assertThat(availability.cache()).isEqualTo("inventory-availability");

@@ -57,6 +57,19 @@ final class Targets {
   }
 
   /**
+   * The item a journey books: `itemId`, or with `-Ditems=N` one of `itemId-0` .. `itemId-(N-1)` at
+   * random. One item makes every reservation wait for the same row lock: a flash sale, which
+   * measures that row; many measure the platform.
+   */
+  static String itemId() {
+    var base = System.getProperty("itemId", "load-test-item");
+    var items = Integer.getInteger("items", 1);
+    return items <= 1
+        ? base
+        : base + "-" + java.util.concurrent.ThreadLocalRandom.current().nextInt(items);
+  }
+
+  /**
    * A new user for every journey, so that the per-user hold limit does not decide the result. With
    * a fixed token, a partner books for each of them.
    */
@@ -67,7 +80,7 @@ final class Targets {
             (Supplier<Map<String, Object>>)
                 () -> {
                   var user = "load-user-" + UUID.randomUUID();
-                  var itemId = System.getProperty("itemId", "load-test-item");
+                  var itemId = itemId();
                   return Map.<String, Object>of(
                       "token", fixed != null ? fixed : tokens.forUser(user),
                       "body",

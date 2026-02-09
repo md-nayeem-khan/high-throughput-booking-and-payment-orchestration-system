@@ -27,16 +27,23 @@ class HttpPaymentClient implements PaymentClient {
   }
 
   @Override
-  public List<CapturedPayment> capturedBefore(Duration olderThan, int limit) {
+  public List<CapturedPayment> capturedAfter(Duration olderThan, Position after, int limit) {
     var captured =
         Participants.call(
             "Payment Service",
             () ->
                 http.get()
                     .uri(
-                        "/api/v1/internal/payments/captured?olderThan={olderThan}&limit={limit}",
-                        olderThan,
-                        limit)
+                        uri -> {
+                          uri.path("/api/v1/internal/payments/captured")
+                              .queryParam("olderThan", olderThan)
+                              .queryParam("limit", limit);
+                          if (after != null) {
+                            uri.queryParam("afterUpdatedAt", after.updatedAt())
+                                .queryParam("afterId", after.paymentId());
+                          }
+                          return uri.build();
+                        })
                     .retrieve()
                     .body(CapturedPayment[].class));
     return List.of(Objects.requireNonNullElse(captured, new CapturedPayment[0]));

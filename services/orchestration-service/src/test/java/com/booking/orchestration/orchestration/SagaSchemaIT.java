@@ -34,7 +34,8 @@ class SagaSchemaIT {
             String.class);
 
     assertThat(tables)
-        .containsExactlyInAnyOrder("saga_instances", "saga_steps", "outbox", "processed_events");
+        .containsExactlyInAnyOrder(
+            "saga_instances", "saga_steps", "outbox", "processed_events", "job_cursors");
   }
 
   private static final String INSERT_SAGA =

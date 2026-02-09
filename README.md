@@ -217,6 +217,7 @@ Deep dives: [architecture/](architecture/) — [system-architecture.md](architec
 | [API Contract](docs/api-contract.md) | RFC 7807 errors, idempotency semantics, pagination, retry guidance |
 | [API Documentation](docs/api-documentation.md) | The OpenAPI documents (`docs/openapi`, checked against the code), Swagger UI, the Postman collection, client idempotency guidelines, the ADRs behind the API |
 | [Capacity & SLOs](docs/capacity-and-slo.md) | **Single source of numbers**: traffic funnel, flash-sale math, SLO composition, storage, pool arithmetic |
+| [Performance & DB Tuning](docs/performance.md) | Query plans at production volumes (before and after), the indexes, keyset pages and batched cleanups, JVM and pool settings, a load test with its profile, and how to repeat both |
 | [Observability](docs/observability.md) | The metrics every service publishes, the business metrics and what they mean, the six Grafana dashboards, the alerts, tracing, structured logs and the ELK stack |
 | [PCI-DSS and security audit](docs/pci-dss.md) | No card data (tokenization, brand and last 4 only), webhook signatures, measures per PCI-DSS requirement, the CI security scans, the penetration-test scope and runbook, SOC 2 and ISO 27001 to-dos |
 | [Security](docs/security.md) | OAuth2/OIDC with Keycloak, the roles and where they are checked; TLS 1.3 and Istio mTLS; field encryption and encrypted volumes; masking in logs; Vault with short-lived database users and an audit log |

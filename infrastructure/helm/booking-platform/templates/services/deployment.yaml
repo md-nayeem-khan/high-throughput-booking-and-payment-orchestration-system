@@ -202,6 +202,11 @@ spec:
                   optional: true
             {{- end }}
             {{- end }}
+            {{- with $svc.jvmOptions }}
+            # Read by the java launcher after the image's JAVA_TOOL_OPTIONS, so these win
+            - name: JDK_JAVA_OPTIONS
+              value: {{ . | quote }}
+            {{- end }}
             {{- range $env, $value := $svc.env }}
             - name: {{ $env }}
               value: {{ $value | quote }}

@@ -1,0 +1,15 @@
+description: The reconciliation asks for the captured payments after the last one it has seen
+name: captured_payments_next_page
+request:
+  method: GET
+  urlPath: /api/v1/internal/payments/captured
+  queryParameters:
+    olderThan: PT2M
+    limit: "100"
+    afterUpdatedAt: "2026-01-29T12:00:00Z"
+    afterId: "6c2f8e0a-0000-4000-8000-0000000000c1"
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body: []

@@ -3,6 +3,7 @@ package com.booking.orchestration.orchestration.saga;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -13,6 +14,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -32,7 +36,9 @@ import com.booking.orchestration.orchestration.client.InventoryClient;
 import com.booking.orchestration.orchestration.client.ParticipantRejectedException;
 import com.booking.orchestration.orchestration.client.ParticipantUnavailableException;
 import com.booking.orchestration.orchestration.client.PaymentClient;
+import com.booking.orchestration.orchestration.client.PaymentClient.CapturedPayment;
 import com.booking.orchestration.orchestration.client.PaymentClient.Payment;
+import com.booking.orchestration.orchestration.client.PaymentClient.Position;
 import com.booking.orchestration.orchestration.domain.SagaStatus;
 
 /** The saga against a real Postgres, with the three participants replaced. */
@@ -69,6 +75,8 @@ class SagaIT {
   @Autowired io.micrometer.core.instrument.MeterRegistry meters;
   @Autowired JdbcTemplate jdbc;
   @Autowired CompensationGuard guard;
+  @Autowired JobCursors cursors;
+  @Autowired PaymentReconciliation reconciliation;
   @Autowired org.springframework.test.web.servlet.MockMvc http;
 
   private final UUID paymentId = UUID.randomUUID();
@@ -534,5 +542,45 @@ class SagaIT {
         .andExpect(
             org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
                 .isNotFound());
+  }
+
+  @Test
+  void aJobCursorOnlyMovesForward() {
+    var job = "test-" + UUID.randomUUID();
+    assertThat(cursors.load(job)).isEmpty();
+    var at = Instant.parse("2026-02-01T10:00:00.123456Z");
+    var first = new Position(at, new UUID(0, 5));
+
+    cursors.advance(job, first);
+    assertThat(cursors.load(job)).contains(first);
+
+    cursors.advance(job, new Position(at.minusSeconds(1), new UUID(0, 9)));
+    assertThat(cursors.load(job)).contains(first);
+
+    var later = new Position(at, new UUID(0, 6));
+    cursors.advance(job, later);
+    assertThat(cursors.load(job)).contains(later);
+  }
+
+  @Test
+  void theReconciliationGoesOnWhereItsLastRunStopped() {
+    jdbc.update("DELETE FROM job_cursors WHERE job = ?", PaymentReconciliation.JOB);
+    var settled =
+        new CapturedPayment(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            100,
+            "USD",
+            Instant.parse("2026-02-01T10:00:00Z"));
+    when(payments.capturedAfter(any(), org.mockito.ArgumentMatchers.isNull(), anyInt()))
+        .thenReturn(List.of(settled));
+    when(bookings.find(settled.bookingId()))
+        .thenReturn(
+            Optional.of(new BookingClient.Booking(settled.bookingId(), "CONFIRMED", "item-1")));
+
+    reconciliation.reconcile();
+    reconciliation.reconcile();
+
+    verify(payments).capturedAfter(any(), eq(settled.position()), anyInt());
   }
 }

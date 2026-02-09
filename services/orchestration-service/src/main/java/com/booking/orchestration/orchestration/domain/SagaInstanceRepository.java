@@ -15,8 +15,6 @@ public interface SagaInstanceRepository extends JpaRepository<SagaInstance, UUID
   Optional<SagaInstance> findFirstByBookingIdAndStatusNotIn(
       UUID bookingId, Collection<SagaStatus> statuses);
 
-  List<SagaInstance> findByBookingIdOrderByCreatedAtDesc(UUID bookingId);
-
   /** The sagas nobody is working on: unfinished and due, oldest first. */
   @Query(
       "select s from SagaInstance s where s.status in :statuses and s.nextActionAt <= :now"

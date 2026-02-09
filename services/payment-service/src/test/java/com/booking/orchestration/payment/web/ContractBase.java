@@ -41,6 +41,14 @@ public abstract class ContractBase {
             25_800,
             "USD",
             Instant.parse("2026-01-29T12:00:00Z"));
-    when(payments.capturedBefore(Duration.ofMinutes(2), 100)).thenReturn(List.of(captured));
+    when(payments.capturedBefore(Duration.ofMinutes(2), PaymentService.CapturedCursor.START, 100))
+        .thenReturn(List.of(captured));
+    when(payments.capturedBefore(
+            Duration.ofMinutes(2),
+            new PaymentService.CapturedCursor(
+                Instant.parse("2026-01-29T12:00:00Z"),
+                UUID.fromString("6c2f8e0a-0000-4000-8000-0000000000c1")),
+            100))
+        .thenReturn(List.of());
   }
 }
