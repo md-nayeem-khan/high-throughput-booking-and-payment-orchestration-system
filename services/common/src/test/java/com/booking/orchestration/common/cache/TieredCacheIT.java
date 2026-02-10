@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -291,6 +292,77 @@ class TieredCacheIT {
     assertThat(a.find("x")).isEmpty();
     assertThat(a.name()).startsWith("items-");
     assertThat(caches.properties().warmCount()).isEqualTo(1000);
+  }
+
+  @Test
+  void primingFillsTheCacheWithoutTellingTheOthers() {
+    var name = name();
+    var a = cache(first, name);
+    var b = cache(second, name);
+    b.put("x", new Item("x", 9, 1));
+    assertThat(b.find("x")).isPresent();
+
+    a.prime("x", new Item("x", 7, 2));
+    a.prime("y", new Item("y", 3, 1));
+
+    // b's copy in memory stays until it expires; Redis has the new one
+    assertThat(b.find("x")).contains(new Item("x", 9, 1));
+    assertThat(redis.opsForValue().get("cache:{" + name + ":x}:live")).contains("\"version\":2");
+    assertThat(b.find("y")).contains(new Item("y", 3, 1));
+  }
+
+  @Test
+  void primingWithAnOlderVersionChangesNothing() {
+    var name = name();
+    var a = cache(first, name);
+    var b = cache(second, name);
+    a.put("x", new Item("x", 8, 2));
+
+    // A warm-up that read a replica a moment behind
+    b.prime("x", new Item("x", 9, 1));
+
+    assertThat(a.find("x")).contains(new Item("x", 8, 2));
+    assertThat(b.find("x")).contains(new Item("x", 8, 2));
+  }
+
+  @Test
+  void expiringNamesTheEntriesMissingOrAboutToExpire() {
+    var name = name();
+    var a = cache(first, name);
+    a.put("fresh", new Item("fresh", 1, 1));
+    a.put("old", new Item("old", 1, 1));
+    redis.expire("cache:{" + name + ":old}:live", Duration.ofSeconds(30));
+    a.put("forever", new Item("forever", 1, 1));
+    redis.persist("cache:{" + name + ":forever}:live");
+
+    assertThat(a.expiring(List.of("fresh", "old", "missing", "forever"), Duration.ofMinutes(1)))
+        .containsExactly("old", "missing", "forever");
+    assertThat(a.expiring(List.of(), Duration.ofMinutes(1))).isEmpty();
+  }
+
+  @Test
+  void withoutRedisWhatIsNotInMemoryIsExpiring() {
+    var caches =
+        new TieredCaches(CacheProperties.defaults(), null, JSON, new SimpleMeterRegistry());
+    var a = caches.create(name(), Item.class, Item::version);
+    a.prime("x", new Item("x", 1, 1));
+
+    assertThat(a.expiring(List.of("x", "y"), Duration.ofMinutes(1))).containsExactly("y");
+    assertThat(a.find("x")).isPresent();
+  }
+
+  @Test
+  void withRedisDownEverythingIsExpiring() {
+    var down = RedisContainer.connections(false);
+    var meters = new SimpleMeterRegistry();
+    var caches =
+        new TieredCaches(CacheProperties.defaults(), RedisContainer.template(down), JSON, meters);
+    var a = caches.create(name(), Item.class, Item::version);
+
+    assertThat(a.expiring(List.of("x", "y"), Duration.ofMinutes(1))).containsExactly("x", "y");
+    assertThat(meters.get("platform.cache.errors").tag("operation", "ttl").counter().count())
+        .isEqualTo(1);
+    down.destroy();
   }
 
   @Test

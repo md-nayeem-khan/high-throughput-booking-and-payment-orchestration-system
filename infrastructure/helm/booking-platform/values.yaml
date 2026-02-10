@@ -347,6 +347,9 @@ postgresql:
   # One instance: no standby. Production needs the synchronous standby of ADR-007 (Patroni or a
   # managed database), so values-prod.yaml points at an external one.
   maxConnections: 200
+  # Read replicas: hot standbys by streaming replication, no failover (docs/read-replicas.md)
+  readReplicas: 0
+  walKeepSize: 1GB
   storage:
     size: 10Gi
     storageClassName: ""
@@ -363,6 +366,8 @@ externalPostgresql:
   port: 5432
   # Appended to every JDBC URL, e.g. sslmode=verify-full
   parameters: ""
+  # Its read replicas, host:port each; the services read from them what may be a moment old
+  replicaHosts: []
 
 kafka:
   enabled: true

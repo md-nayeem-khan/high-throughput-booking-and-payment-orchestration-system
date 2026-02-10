@@ -82,8 +82,16 @@ metadata:
     {{- include "bp.labels" (dict "root" $ "name" $store) | nindent 4 }}
 spec:
   podSelector:
+    {{- if eq $store "postgresql" }}
+    # The primary and its read replicas
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [postgresql, postgresql-replica]
+    {{- else }}
     matchLabels:
       app.kubernetes.io/name: {{ $store }}
+    {{- end }}
   policyTypes:
     - Ingress
   ingress:
@@ -95,6 +103,12 @@ spec:
             matchLabels:
               app.kubernetes.io/name: {{ $name }}
         {{- end }}
+        {{- end }}
+        {{- if eq $store "postgresql" }}
+        # Replication
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgresql-replica
         {{- end }}
         {{- if eq $store "kafka" }}
         - podSelector:

@@ -55,6 +55,10 @@ networkPolicy:
         ports:
           - port: 4318
 
+# Two read replicas of the chart's PostgreSQL (docs/read-replicas.md)
+postgresql:
+  readReplicas: 2
+
 kafka:
   replicas: 3
 

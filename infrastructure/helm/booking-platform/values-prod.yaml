@@ -128,6 +128,11 @@ externalPostgresql:
   port: 5432
   # The provider's CA must be among the image's trusted ones, or mounted and named here
   parameters: sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt
+  # Patroni's two replicas, through HAProxy: each port a replica within 1 MB of the leader, each
+  # preferring a different member (infrastructure/postgres/patroni/haproxy.cfg)
+  replicaHosts:
+    - postgres-replicas.db.internal:5001
+    - postgres-replicas.db.internal:5002
 
 kafka:
   replicas: 3

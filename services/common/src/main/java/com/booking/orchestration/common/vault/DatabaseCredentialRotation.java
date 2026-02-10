@@ -1,6 +1,7 @@
 package com.booking.orchestration.common.vault;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 
 import javax.sql.DataSource;
@@ -12,6 +13,7 @@ import org.springframework.vault.core.lease.event.SecretLeaseCreatedEvent;
 import org.springframework.vault.core.lease.event.SecretLeaseEvent;
 import org.springframework.vault.core.lease.event.SecretLeaseExpiredEvent;
 
+import com.booking.orchestration.common.datasource.ReplicaRoutingDataSource;
 import com.zaxxer.hikari.HikariDataSource;
 
 import lombok.extern.slf4j.Slf4j;
@@ -62,8 +64,7 @@ public class DatabaseCredentialRotation implements InitializingBean {
   private void use(Map<String, Object> secrets) {
     var username = (String) secrets.get("username");
     var password = (String) secrets.get("password");
-    try {
-      var pool = dataSource.unwrap(HikariDataSource.class);
+    for (var pool : pools()) {
       var config = pool.getHikariConfigMXBean();
       config.setUsername(username);
       config.setPassword(password);
@@ -71,7 +72,17 @@ public class DatabaseCredentialRotation implements InitializingBean {
       if (connections != null) {
         connections.softEvictConnections();
       }
-      log.info("Database connections now use the user {}", username);
+    }
+    log.info("Database connections now use the user {}", username);
+  }
+
+  /** The primary's pool and, with read replicas, theirs: the user exists on all of them. */
+  private List<HikariDataSource> pools() {
+    try {
+      if (dataSource.isWrapperFor(ReplicaRoutingDataSource.class)) {
+        return dataSource.unwrap(ReplicaRoutingDataSource.class).pools();
+      }
+      return List.of(dataSource.unwrap(HikariDataSource.class));
     } catch (SQLException e) {
       throw new IllegalStateException("The data source is not a Hikari pool", e);
     }

@@ -1,0 +1,66 @@
+# Patroni: production's PostgreSQL, three members (one leader, two replicas) with automatic
+# failover (docs/read-replicas.md, ADR-007). One file per member: change name and the addresses.
+# Secrets come from the environment (PATRONI_SUPERUSER_PASSWORD, PATRONI_REPLICATION_PASSWORD,
+# PATRONI_ETCD3_* for TLS), never from this file.
+scope: booking-platform
+namespace: /service/
+name: pg-1
+
+restapi:
+  listen: 0.0.0.0:8008
+  connect_address: pg-1.db.internal:8008
+
+etcd3:
+  hosts: etcd-1.db.internal:2379,etcd-2.db.internal:2379,etcd-3.db.internal:2379
+
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    # Never promote a replica more than 1 MB behind: it would lose committed transactions
+    maximum_lag_on_failover: 1048576
+    # One replica confirms each commit before the client hears of it: no committed transaction
+    # is lost in a failover (ADR-007). The other replica is asynchronous and serves reads.
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    synchronous_node_count: 1
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        max_connections: 400
+        wal_level: replica
+        hot_standby: "on"
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_keep_size: 1GB
+        # Queries on a replica do not hold back cleanup on the leader; a replica may cancel a
+        # query that conflicts with replay after 30 s instead of falling behind
+        hot_standby_feedback: "off"
+        max_standby_streaming_delay: 30s
+        wal_log_hints: "on"
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+
+postgresql:
+  listen: 0.0.0.0:5432
+  connect_address: pg-1.db.internal:5432
+  data_dir: /var/lib/postgresql/15/main
+  bin_dir: /usr/lib/postgresql/15/bin
+  authentication:
+    superuser:
+      username: postgres
+    replication:
+      username: replicator
+  pg_hba:
+    - local all all peer
+    - hostssl replication replicator 10.20.0.0/16 scram-sha-256
+    - hostssl all all 10.20.0.0/16 scram-sha-256
+
+tags:
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false
+  nosync: false

@@ -51,6 +51,19 @@ app.kubernetes.io/name: {{ .name }}
 {{ $url }}
 {{- end }}
 
+{{/* The read replicas, host:port,... (DB_REPLICA_HOSTS); empty without */}}
+{{- define "bp.replicaHosts" -}}
+{{- if .Values.postgresql.enabled -}}
+{{- $hosts := list -}}
+{{- range $i := until (int .Values.postgresql.readReplicas) -}}
+{{- $hosts = append $hosts (printf "postgresql-replica-%d.postgresql-replica:5432" $i) -}}
+{{- end -}}
+{{ join "," $hosts }}
+{{- else -}}
+{{ join "," .Values.externalPostgresql.replicaHosts }}
+{{- end -}}
+{{- end }}
+
 {{- define "bp.kafkaBootstrap" -}}
 {{- if .Values.kafka.enabled -}}
 {{- $hosts := list -}}

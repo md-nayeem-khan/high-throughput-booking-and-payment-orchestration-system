@@ -24,6 +24,8 @@ x-service: &service
     JWT_ISSUER: ${JWT_ISSUER:-https://idp.local}
     JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://localhost/.well-known/jwks.json}
     JWT_AUDIENCE: ${JWT_AUDIENCE:-}
+    # The read replicas, with "--profile replicas": postgres-replica-1:5432,postgres-replica-2:5432
+    DB_REPLICA_HOSTS: ${DB_REPLICA_HOSTS:-}
     BOOKING_SERVICE_URI: http://booking-service:8001
     INVENTORY_SERVICE_URI: http://inventory-service:8002
     PAYMENT_SERVICE_URI: http://payment-service:8003
@@ -70,7 +72,10 @@ services:
 
   postgres:
     image: postgres:15-alpine
-    command: postgres -c max_connections=200
+    # wal_keep_size: the WAL kept for a read replica that was stopped for a while
+    command: >-
+      postgres -c max_connections=200 -c wal_keep_size=512MB
+      -c hba_file=/etc/postgresql/pg_hba.conf
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -85,6 +90,38 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  # Two read replicas of it, with "--profile replicas" (docs/read-replicas.md). Hot standbys by
+  # streaming replication; the services use them when DB_REPLICA_HOSTS names them.
+  postgres-replica-1: &postgres-replica
+    image: postgres:15-alpine
+    profiles: ["replicas"]
+    user: postgres
+    entrypoint: ["sh", "/usr/local/bin/replica.sh"]
+    environment:
+      PRIMARY_HOST: postgres
+      PGPASSWORD: postgres
+    ports:
+      - "127.0.0.1:${POSTGRES_REPLICA_1_PORT:-15433}:5432"
+    volumes:
+      - postgres-replica-1-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/replica.sh:/usr/local/bin/replica.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  postgres-replica-2:
+    <<: *postgres-replica
+    ports:
+      - "127.0.0.1:${POSTGRES_REPLICA_2_PORT:-15434}:5432"
+    volumes:
+      - postgres-replica-2-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/replica.sh:/usr/local/bin/replica.sh:ro
 
   kafka:
     image: confluentinc/cp-kafka:7.6.1 # Apache Kafka 3.6
@@ -515,6 +552,8 @@ services:
 
 volumes:
   postgres-data:
+  postgres-replica-1-data:
+  postgres-replica-2-data:
   kafka-data:
   redis-data:
   prometheus-data:

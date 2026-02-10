@@ -61,6 +61,11 @@ management:
         include: health,prometheus,metrics,info
 
 platform:
+  # Read replicas (docs/read-replicas.md): host[:port],... on the primary's database and user.
+  # Empty: everything on spring.datasource.url
+  datasource:
+    read-replicas:
+      hosts: ${DB_REPLICA_HOSTS:}
   # Where the API document says the API is; the first is the one "Try it out" and the ZAP scan use
   openapi:
     servers:

@@ -166,9 +166,25 @@ flowchart TD
 ### Failover
 
 - **Production (Patroni or managed)**: failover is automatic, within 60 s, with no committed transaction lost (synchronous standby, [ADR-007](architecture-decision-records.md#adr-007-postgresql-per-service)). The services see a burst of failed connections, answer `503` with `Retry-After` for the window and recover without a restart. With Patroni: `patronictl -c /etc/patroni.yml list` shows the leader and lag; `patronictl switchover` moves the leader for maintenance (planned, no loss); `patronictl failover` forces it when the leader is gone. On a managed database use its console.
-- **In-chart single instance (dev, staging)**: there is no standby. If `postgresql-0` is down, Kubernetes restarts it on its volume; if the volume is lost, restore from backup (below). Nothing to fail over to.
+- **In-chart instance (dev, staging)**: there is no standby to promote (the read replicas of `postgresql.readReplicas` are not promoted). If `postgresql-0` is down, Kubernetes restarts it on its volume; if the volume is lost, restore from backup (below).
 
 After any failover: check that the services are ready (`k get pods`), that *Saga Monitoring* shows sagas finishing again, and that `OutboxBacklog` clears.
+
+### Read replicas
+
+Reads marked `@ReplicaRead` go to two replicas per database ([read-replicas.md](read-replicas.md)); a replica more than 1 s behind or unreachable gets none, and the primary serves them. So `ReplicaLagHigh` and `ReplicaUnreachable` cost primary capacity, not correctness.
+
+```bash
+# Lag as the services see it, in Prometheus: max by (application, replica) (platform_db_replica_lag_seconds)
+# In-chart replicas: replaying, and how far
+k exec -it postgresql-replica-0 -- psql -U postgres -c "SELECT pg_is_in_recovery(), pg_last_wal_replay_lsn(), now() - pg_last_xact_replay_timestamp() AS since_last_replayed"
+# Production: Patroni's view (Lag in MB per member)
+patronictl -c /etc/patroni.yml list
+```
+
+- **Behind because of a long query on the replica** (replay waits for it, up to `max_standby_streaming_delay`, 30 s): find it in the replica's `pg_stat_activity` and cancel it.
+- **Behind because of write load or disk**: the replica's disk and CPU; it catches up by itself once the burst ends.
+- **An in-chart replica that no longer finds its WAL** (`requested WAL segment ... has already been removed` in its log, after being down longer than `postgresql.walKeepSize` covers): delete its volume and pod; it starts again from a new base backup: `k delete pvc data-postgresql-replica-0 && k delete pod postgresql-replica-0`.
 
 ### Backup and restore (in-chart instance)
 

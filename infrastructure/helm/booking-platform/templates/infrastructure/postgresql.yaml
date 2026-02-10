@@ -25,6 +25,15 @@ data:
     SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', :'name' || '_db') \gexec
     SQL
     done
+  # Who may connect, and how. The read replicas stream the WAL as the superuser.
+  pg_hba.conf: |
+    local   all          all                      trust
+    host    all          all       127.0.0.1/32   trust
+    host    all          all       ::1/128        trust
+    local   replication  all                      trust
+    host    replication  all       127.0.0.1/32   trust
+    host    replication  postgres  all            scram-sha-256
+    host    all          all       all            scram-sha-256
 ---
 apiVersion: v1
 kind: Service
@@ -79,7 +88,14 @@ spec:
       containers:
         - name: postgresql
           image: {{ $pg.image }}
-          args: ["-c", "max_connections={{ $pg.maxConnections }}"]
+          args:
+            - -c
+            - max_connections={{ $pg.maxConnections }}
+            - -c
+            - hba_file=/etc/postgresql/pg_hba.conf
+            # The WAL kept for a read replica that falls behind or restarts
+            - -c
+            - wal_keep_size={{ $pg.walKeepSize }}
           ports:
             - name: postgresql
               containerPort: 5432
@@ -124,7 +140,12 @@ spec:
             - name: data
               mountPath: /var/lib/postgresql/data
             - name: init
-              mountPath: /docker-entrypoint-initdb.d
+              mountPath: /docker-entrypoint-initdb.d/init-databases.sh
+              subPath: init-databases.sh
+              readOnly: true
+            - name: init
+              mountPath: /etc/postgresql/pg_hba.conf
+              subPath: pg_hba.conf
               readOnly: true
             - name: run
               mountPath: /var/run/postgresql
@@ -145,4 +166,134 @@ spec:
         resources:
           requests:
             storage: {{ $pg.storage.size }}
+{{- if gt (int $pg.readReplicas) 0 }}
+{{- $rctx := dict "root" . "name" "postgresql-replica" }}
+---
+# Read replicas: hot standbys of the primary by streaming replication (docs/read-replicas.md). No
+# automatic failover here; production's PostgreSQL is a Patroni cluster (infrastructure/postgres/patroni).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgresql-replica
+  labels:
+    {{- include "bp.labels" $rctx | nindent 4 }}
+data:
+  replica.sh: |
+    #!/bin/sh
+    # First start: a base backup of the primary (-R: standby.signal and the primary's address)
+    set -eu
+    if [ ! -s "$PGDATA/PG_VERSION" ]; then
+      pg_basebackup -h postgresql -U postgres -D "$PGDATA" -R -X stream --checkpoint=fast
+      chmod 700 "$PGDATA"
+    fi
+    # A standby needs at least the primary's max_connections
+    exec postgres -D "$PGDATA" -c max_connections={{ $pg.maxConnections }} -c hot_standby=on
+---
+# Headless: each replica by name (postgresql-replica-0.postgresql-replica), its own pool in a service
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql-replica
+  labels:
+    {{- include "bp.labels" $rctx | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "bp.selectorLabels" $rctx | nindent 4 }}
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgresql-replica
+  labels:
+    {{- include "bp.labels" $rctx | nindent 4 }}
+spec:
+  serviceName: postgresql-replica
+  replicas: {{ $pg.readReplicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "bp.selectorLabels" $rctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bp.labels" $rctx | nindent 8 }}
+        {{- if $.Values.mesh.enabled }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgresql
+          image: {{ $pg.image }}
+          command: ["sh", "/scripts/replica.sh"]
+          ports:
+            - name: postgresql
+              containerPort: 5432
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: postgres-password
+          resources:
+            {{- toYaml $pg.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+            # The first start copies the whole primary
+            initialDelaySeconds: 120
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+      volumes:
+        - name: scripts
+          configMap:
+            name: postgresql-replica
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $pg.storage.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.storage.size }}
+{{- end }}
 {{- end }}

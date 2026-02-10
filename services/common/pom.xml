@@ -120,6 +120,12 @@
       <artifactId>HikariCP</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- Read replicas: whose writes a read must see (the caller of the request) -->
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-core</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- Distributed tracing: spans in the OpenTelemetry model, sent to Jaeger over OTLP -->
     <dependency>
       <groupId>io.micrometer</groupId>

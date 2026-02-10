@@ -1,11 +1,17 @@
 package com.booking.orchestration.common.cache;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -178,6 +184,59 @@ public final class TieredCache<V> {
     publish(key);
   }
 
+  /**
+   * Fills the cache ahead of reads (a warm-up): like {@link #put}, but the other instances are not
+   * told, since nothing changed. An older version than the one cached is ignored, so a warm-up that
+   * read a replica cannot put back what a change has replaced.
+   */
+  public void prime(String key, V value) {
+    var entry = new Entry<>(versionOf.applyAsLong(value), value);
+    // Redis may know of a newer version than this instance has seen: keep it only if accepted
+    if (writeRemote(key, entry) == Remote.REFUSED) {
+      return;
+    }
+    keepNewest(local, key, entry);
+    keepNewest(localStale, key, entry);
+  }
+
+  /**
+   * Of {@code keys}, those not cached or due to expire within {@code within}: the ones a refresh
+   * ahead of expiry should load. Without Redis, those not in this instance's memory; when Redis
+   * fails, all of them.
+   */
+  public List<String> expiring(Collection<String> keys, Duration within) {
+    if (keys.isEmpty()) {
+      return List.of();
+    }
+    if (redis == null) {
+      return keys.stream().filter(key -> local.getIfPresent(key) == null).toList();
+    }
+    var ordered = List.copyOf(keys);
+    try {
+      var ttls =
+          redis.executePipelined(
+              (RedisCallback<Object>)
+                  connection -> {
+                    for (var key : ordered) {
+                      connection.keyCommands().pTtl(liveKey(key).getBytes(StandardCharsets.UTF_8));
+                    }
+                    return null;
+                  });
+      var due = new ArrayList<String>();
+      for (var i = 0; i < ordered.size(); i++) {
+        // -2: no such key; -1: no expiry (not set by this cache, but refresh it anyway)
+        var millis = ((Number) ttls.get(i)).longValue();
+        if (millis < 0 || millis <= within.toMillis()) {
+          due.add(ordered.get(i));
+        }
+      }
+      return due;
+    } catch (RuntimeException e) {
+      failed("ttl", e);
+      return ordered;
+    }
+  }
+
   /** Drops the entry from every level and every instance; the stale copy stays. */
   public void evict(String key) {
     local.invalidate(key);
@@ -222,20 +281,35 @@ public final class TieredCache<V> {
     }
   }
 
-  private void writeRemote(String key, Entry<V> entry) {
+  /** What became of a write to Redis. */
+  private enum Remote {
+    TAKEN,
+    /** Redis holds a newer version. */
+    REFUSED,
+    /** No Redis, or it failed. */
+    NONE
+  }
+
+  private Remote writeRemote(String key, Entry<V> entry) {
     if (redis == null) {
-      return;
+      return Remote.NONE;
     }
     try {
-      redis.execute(
-          PUT_IF_NOT_OLDER,
-          java.util.List.of(liveKey(key), staleKey(key)),
-          json.writeValueAsString(entry),
-          Long.toString(entry.version()),
-          Long.toString(properties.l2Ttl().toSeconds()),
-          Long.toString(properties.staleTtl().toSeconds()));
+      var written =
+          redis.execute(
+              PUT_IF_NOT_OLDER,
+              List.of(liveKey(key), staleKey(key)),
+              json.writeValueAsString(entry),
+              Long.toString(entry.version()),
+              Long.toString(properties.l2Ttl().toSeconds()),
+              Long.toString(properties.staleTtl().toSeconds()));
+      if (written == null) {
+        return Remote.NONE;
+      }
+      return written == 1L ? Remote.TAKEN : Remote.REFUSED;
     } catch (RuntimeException | java.io.IOException e) {
       failed("write", e);
+      return Remote.NONE;
     }
   }
 

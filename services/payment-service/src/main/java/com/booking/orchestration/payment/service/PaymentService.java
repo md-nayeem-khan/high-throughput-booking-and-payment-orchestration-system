@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.booking.orchestration.common.datasource.ReplicaRead;
 import com.booking.orchestration.payment.domain.CardDisplay;
 import com.booking.orchestration.payment.domain.Payment;
 import com.booking.orchestration.payment.domain.PaymentRepository;
@@ -297,6 +298,8 @@ public class PaymentService {
         });
   }
 
+  /** From a read replica that has the caller's own changes, or the primary. */
+  @ReplicaRead
   public PaymentView get(UUID paymentId) {
     return view(find(paymentId));
   }
@@ -312,11 +315,13 @@ public class PaymentService {
    * Money taken more than `grace` ago, oldest first, after `cursor`: for the reconciliation, which
    * asks what became of it and walks forward through them instead of rereading the oldest.
    */
+  @ReplicaRead(ownWrites = false) // older than the grace, which is far longer than max-lag
   public List<Payment> capturedBefore(java.time.Duration grace, CapturedCursor cursor, int limit) {
     return payments.findCapturedAfter(
         clock.instant().minus(grace), cursor.updatedAt(), cursor.paymentId(), limit);
   }
 
+  @ReplicaRead
   public List<PaymentView> forBooking(UUID bookingId) {
     return payments.findByBookingIdOrderByCreatedAtDesc(bookingId).stream()
         .map(this::view)

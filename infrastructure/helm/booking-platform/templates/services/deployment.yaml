@@ -136,6 +136,11 @@ spec:
             {{- with $svc.database }}
             - name: SPRING_DATASOURCE_URL
               value: {{ include "bp.jdbcUrl" (dict "root" $ "database" .) | quote }}
+            {{- with include "bp.replicaHosts" $ }}
+            # Read replicas, for the reads marked to use them (docs/read-replicas.md)
+            - name: DB_REPLICA_HOSTS
+              value: {{ . | quote }}
+            {{- end }}
             {{- if not $useVault }}
             # The owner's password. With Vault the service gets a short-lived user from Vault instead
             - name: DB_USERNAME

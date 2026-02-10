@@ -28,6 +28,7 @@ import com.booking.orchestration.booking.inventory.InventoryClient;
 import com.booking.orchestration.booking.inventory.InventoryClient.ReleaseReason;
 import com.booking.orchestration.booking.payment.PaymentClient;
 import com.booking.orchestration.booking.service.Caller.Role;
+import com.booking.orchestration.common.datasource.ReplicaRead;
 import com.booking.orchestration.common.resilience.DatabaseRetry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -274,7 +275,12 @@ public class BookingService {
     }
   }
 
-  /** A booking the caller may see; one they may not is reported as missing, not as forbidden. */
+  /**
+   * A booking the caller may see; one they may not is reported as missing, not as forbidden. A read
+   * replica may answer: with the caller's own changes, but a change by the saga may show up to the
+   * replicas' max-lag late.
+   */
+  @ReplicaRead
   public Booking get(UUID bookingId, Caller caller) {
     return bookings
         .findById(bookingId)
@@ -293,6 +299,7 @@ public class BookingService {
    *
    * @param userId whose bookings to list; staff must name one, others may only name themselves
    */
+  @ReplicaRead
   public Page list(Caller caller, String userId, String cursor, int limit) {
     // One extra row tells whether there is a next page
     var after = cursor == null ? null : BookingCursor.parse(cursor);

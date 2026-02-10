@@ -9,3 +9,4 @@ com.booking.orchestration.common.jobs.PlatformJobsAutoConfiguration
 com.booking.orchestration.common.crypto.PlatformCryptoAutoConfiguration
 com.booking.orchestration.common.vault.PlatformVaultAutoConfiguration
 com.booking.orchestration.common.openapi.PlatformOpenApiAutoConfiguration
+com.booking.orchestration.common.datasource.PlatformDataSourceAutoConfiguration

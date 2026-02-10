@@ -60,6 +60,21 @@ groups:
         annotations:
           summary: "{{ $labels.job }} cannot be scraped"
 
+      - alert: ReplicaLagHigh
+        # Past max-lag (1 s) a replica gets no reads: the primary takes them (docs/read-replicas.md)
+        expr: max by (application, replica) (platform_db_replica_lag_seconds) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.application }}: read replica {{ $labels.replica }} is {{ $value | humanizeDuration }} behind"
+
+      - alert: ReplicaUnreachable
+        expr: max by (application, replica) (platform_db_replica_up) == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.application }}: read replica {{ $labels.replica }} does not answer"
+
   - name: sagas
     rules:
       - alert: SagaNeedsAPerson
