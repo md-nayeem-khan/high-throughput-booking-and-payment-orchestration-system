@@ -1,6 +1,6 @@
 # Operations Runbook
 
-What to do when something is wrong in staging or production, with the commands. For why the system behaves as it does under each failure, see [failure-scenarios.md](failure-scenarios.md); for the metrics, dashboards and alerts, [observability.md](observability.md).
+What to do when something is wrong in staging or production, with the commands. For why the system behaves as it does under each failure, see [failure-scenarios.md](failure-scenarios.md); for the metrics and dashboards, [observability.md](observability.md); for each alert, the paging policy and on-call, [alerting.md](alerting.md).
 
 **Before an incident, check you have:** `kubectl` with a context for the cluster, the [`kubectl-argo-rollouts`](https://argoproj.github.io/argo-rollouts/installation/#kubectl-plugin-installation) plugin, `helm` 3, and access to Grafana, Jaeger and Kibana. Everything runs in namespace `booking-platform`; the commands below assume:
 
@@ -345,4 +345,4 @@ Every job runs on every pod and is idempotent, so a job that runs nowhere means 
 
 ## Related
 
-[developer-guide.md](developer-guide.md) · [troubleshooting.md](troubleshooting.md) · [failure-scenarios.md](failure-scenarios.md) · [deployment.md](deployment.md) · [observability.md](observability.md) · [pci-dss.md](pci-dss.md) (security incidents)
+[alerting.md](alerting.md) · [developer-guide.md](developer-guide.md) · [troubleshooting.md](troubleshooting.md) · [failure-scenarios.md](failure-scenarios.md) · [deployment.md](deployment.md) · [observability.md](observability.md) · [pci-dss.md](pci-dss.md) (security incidents)

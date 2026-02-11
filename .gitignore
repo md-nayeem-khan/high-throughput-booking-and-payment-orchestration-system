@@ -79,3 +79,13 @@ spotbugs.html
 .env
 .env.local
 .env.*.local
+
+# Alertmanager's PagerDuty keys and Slack URL (docs/alerting.md)
+observability/alertmanager/secrets/
+
+# Terraform: providers, state and the real team list (infrastructure/pagerduty)
+.terraform/
+*.tfstate
+*.tfstate.*
+infrastructure/pagerduty/team.tfvars
+infrastructure/pagerduty/backend.tf

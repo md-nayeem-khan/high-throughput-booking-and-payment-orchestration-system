@@ -1,0 +1,22 @@
+{{- /*
+The alert rules of observability/prometheus/alerts.yml, for the Prometheus Operator
+(kube-prometheus-stack). The file is the one source: scripts/deploy.sh passes it with
+--set-file monitoring.prometheusRule.rules=observability/prometheus/alerts.yml.
+*/ -}}
+{{- $cfg := .Values.monitoring.prometheusRule -}}
+{{- if $cfg.enabled }}
+{{- $rules := fromYaml (required "monitoring.prometheusRule.rules: pass observability/prometheus/alerts.yml with --set-file" $cfg.rules) -}}
+{{- $ctx := dict "root" . "name" "booking-platform" }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: booking-platform
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+    {{- with $cfg.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    {{- toYaml $rules.groups | nindent 4 }}
+{{- end }}

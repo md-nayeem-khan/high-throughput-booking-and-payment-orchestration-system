@@ -1,0 +1,11 @@
+# Rename to backend.tf and fill in: the state contains the routing keys, so it must not live on a
+# laptop or in Git. Any encrypted remote backend works; S3 with locking for example:
+terraform {
+  backend "s3" {
+    bucket       = "booking-platform-terraform-state"
+    key          = "pagerduty/terraform.tfstate"
+    region       = "eu-central-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}

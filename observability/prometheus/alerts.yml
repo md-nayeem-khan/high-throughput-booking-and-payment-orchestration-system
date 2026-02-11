@@ -1,88 +1,298 @@
 # Alerts on the SLOs and on the signs that a dependency is failing (docs/capacity-and-slo.md).
+# Every alert has:
+#   priority  P0 page now, acknowledge within 5 minutes | P1 page, respond within 15 minutes |
+#             P2 ticket, working hours | P3 information only        (Alertmanager routes on it)
+#   severity  critical (P0, P1) | warning (P2) | info (P3)       (for tools that only know severity)
+#   service   the service it is about, or "platform"
+#   runbook_url  what to do: docs/alerting.md, one section per alert
+# Checked and unit-tested with promtool: observability/prometheus/tests (docs/alerting.md).
 groups:
-  - name: booking-slo
+  # -------------------------------------------------------------------------------------------------
+  - name: slo
     rules:
+      - alert: ErrorRateCritical
+        expr: |
+          label_replace(
+            sum by (application) (rate(http_server_requests_seconds_count{status=~"5..", uri!~"/actuator.*"}[2m]))
+              / clamp_min(sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[2m])), 0.001),
+            "service", "$1", "application", "(.*)") > 0.05
+        for: 2m
+        labels: {priority: P0, severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests fail with a 5xx"
+          description: More than 5% of the requests to the service have failed for 2 minutes.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#errorratecritical
+          dashboard: System Overview
+
+      - alert: ErrorRateHigh
+        expr: |
+          label_replace(
+            sum by (application) (rate(http_server_requests_seconds_count{status=~"5..", uri!~"/actuator.*"}[5m]))
+              / clamp_min(sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])), 0.001),
+            "service", "$1", "application", "(.*)") > 0.01
+        for: 5m
+        labels: {priority: P1, severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests fail with a 5xx"
+          description: More than 1% of the requests to the service have failed for 5 minutes.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#errorratehigh
+          dashboard: System Overview
+
+      - alert: LatencyHigh
+        expr: |
+          label_replace(
+            histogram_quantile(0.99,
+              sum by (application, le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[5m]))),
+            "service", "$1", "application", "(.*)") > 0.5
+        for: 10m
+        labels: {priority: P1, severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: P99 is {{ $value | humanizeDuration }} (over 500 ms)"
+          description: The 99th percentile of the service's response time has been over 500 ms for 10 minutes.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#latencyhigh
+          dashboard: System Overview
+
       - alert: BookingCreateSlow
         # SLO: P99 of POST /api/v1/bookings under 300 ms
         expr: |
           histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{application="booking-service",uri="/api/v1/bookings",method="POST"}[5m]))) > 0.3
         for: 10m
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning, service: booking-service}
         annotations:
           summary: "P99 of booking creation is {{ $value | humanizeDuration }} (SLO 300 ms)"
+          description: The booking-creation SLO is being missed; the error budget burns.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#bookingcreateslow
+          dashboard: Booking Funnel
 
-      - alert: BookingErrorRateHigh
+      # Success = held or queued, out of the requests the platform could have served: a sold-out
+      # item or a customer at the hold limit is the business saying no, not a failure
+      - alert: BookingSuccessCritical
         expr: |
-          sum(rate(http_server_requests_seconds_count{application="booking-service",status=~"5.."}[5m]))
-            / clamp_min(sum(rate(http_server_requests_seconds_count{application="booking-service"}[5m])), 0.001) > 0.02
+          (
+            sum(rate(booking_requests_total{outcome=~"created|queued"}[5m]))
+              / clamp_min(sum(rate(booking_requests_total{outcome!~"sold_out|hold_limit_exceeded"}[5m])), 0.001)
+            < 0.80
+          )
+          and sum(rate(booking_requests_total[5m])) > 0.2
         for: 5m
-        labels: {severity: critical}
+        labels: {priority: P0, severity: critical, service: booking-service}
         annotations:
-          summary: "More than 2% of booking requests fail with a 5xx"
+          summary: "Only {{ $value | humanizePercentage }} of booking requests succeed"
+          description: Fewer than 80% of the booking requests that could succeed did, for 5 minutes.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#bookingsuccesslow
+          dashboard: Booking Funnel
+
+      - alert: BookingSuccessLow
+        expr: |
+          (
+            sum(rate(booking_requests_total{outcome=~"created|queued"}[10m]))
+              / clamp_min(sum(rate(booking_requests_total{outcome!~"sold_out|hold_limit_exceeded"}[10m])), 0.001)
+            < 0.95
+          )
+          and sum(rate(booking_requests_total[10m])) > 0.2
+        for: 10m
+        labels: {priority: P1, severity: critical, service: booking-service}
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of booking requests succeed (target 95%)"
+          description: Fewer than 95% of the booking requests that could succeed did, for 10 minutes.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#bookingsuccesslow
+          dashboard: Booking Funnel
 
       - alert: BookingsQueuedForLong
         # Bookings are only queued while Inventory is unreachable
         expr: sum(booking_queue_depth) > 0
         for: 10m
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning, service: booking-service}
         annotations:
-          summary: "Bookings have been waiting for Inventory for 10 minutes"
+          summary: "{{ $value }} bookings have been waiting for Inventory for 10 minutes"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#bookingsqueuedforlong
+          dashboard: Booking Funnel
 
+  # -------------------------------------------------------------------------------------------------
+  - name: availability
+    rules:
+      - alert: ServiceUnavailable
+        # Every instance of a service is down: nothing serves it
+        expr: label_replace(sum by (job) (up{job=~".*-service|api-gateway"}) == 0, "service", "$1", "job", "(.*)")
+        for: 1m
+        labels: {priority: P0, severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: no instance can be scraped"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#serviceunavailable
+          dashboard: System Overview
+
+      - alert: ServiceInstanceDown
+        expr: label_replace(up{job=~".*-service|api-gateway"} == 0, "service", "$1", "job", "(.*)")
+        for: 5m
+        labels: {priority: P2, severity: warning}
+        annotations:
+          summary: "{{ $labels.service }}: instance {{ $labels.instance }} cannot be scraped"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#serviceinstancedown
+
+      - alert: Watchdog
+        # Always firing. Alertmanager sends it to a dead man's switch: if it stops arriving, the
+        # alerting pipeline itself is broken (docs/alerting.md)
+        expr: vector(1)
+        labels: {priority: P3, severity: info, service: platform}
+        annotations:
+          summary: The alerting pipeline works
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#watchdog
+
+  # -------------------------------------------------------------------------------------------------
   - name: dependencies
     rules:
       - alert: CircuitBreakerOpen
-        expr: max by (application, name) (resilience4j_circuitbreaker_state{state="open"}) == 1
+        expr: |
+          label_replace(max by (application, name) (resilience4j_circuitbreaker_state{state="open"}) == 1,
+            "service", "$1", "application", "(.*)")
         for: 1m
-        labels: {severity: warning}
+        labels: {priority: P1, severity: critical}
         annotations:
-          summary: "{{ $labels.application }}: the circuit to {{ $labels.name }} is open"
+          summary: "{{ $labels.service }}: the circuit to {{ $labels.name }} is open"
+          description: Calls to the dependency fail fast; the service runs in degraded mode.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#circuitbreakeropen
+          dashboard: System Overview
+
+      - alert: DatabasePoolExhausted
+        # Threads wait for a connection, or (nearly) every connection is in use
+        expr: |
+          label_replace(
+            max by (application, pool) (hikaricp_connections_pending) > 0
+              or max by (application, pool) (hikaricp_connections_active / hikaricp_connections_max) >= 0.95,
+            "service", "$1", "application", "(.*)")
+        for: 2m
+        labels: {priority: P1, severity: critical}
+        annotations:
+          summary: "{{ $labels.service }}: the database pool {{ $labels.pool }} is exhausted"
+          description: Requests wait for a database connection; they fail after 3 seconds.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#databasepoolexhausted
+          dashboard: Infrastructure
+
+      - alert: KafkaConsumerLagHigh
+        # Time behind: the messages waiting, divided by how fast the group consumes. A group that
+        # has stopped consuming with messages waiting divides by ~0, so it fires at once
+        expr: |
+          label_replace(
+            sum by (consumergroup, topic) (kafka_consumergroup_lag)
+              / clamp_min(sum by (consumergroup, topic) (rate(kafka_consumergroup_current_offset[5m])), 0.001),
+            "service", "notification-service", "consumergroup", ".*") > 60
+        for: 5m
+        labels: {priority: P1, severity: critical}
+        annotations:
+          summary: "Consumer group {{ $labels.consumergroup }} is {{ $value | humanizeDuration }} behind on {{ $labels.topic }}"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#kafkaconsumerlaghigh
+          dashboard: Infrastructure
+
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: {priority: P0, severity: critical, service: postgresql}
+        annotations:
+          summary: "PostgreSQL ({{ $labels.instance }}) does not answer"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#postgresdown
+
+      - alert: ReplicaLagHigh
+        # Past max-lag (1 s) a replica gets no reads: the primary takes them, and its load rises
+        expr: |
+          label_replace(
+            max by (application, replica) (platform_db_replica_lag_seconds) > 1,
+            "service", "$1", "application", "(.*)")
+        for: 2m
+        labels: {priority: P2, severity: warning}
+        annotations:
+          summary: "{{ $labels.service }}: read replica {{ $labels.replica }} is {{ $value | humanizeDuration }} behind"
+          description: Its reads go to the primary until it catches up.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#replicalaghigh
+          dashboard: Infrastructure
+
+      - alert: ReplicaUnreachable
+        expr: |
+          label_replace(
+            max by (application, replica) (platform_db_replica_up) == 0,
+            "service", "$1", "application", "(.*)")
+        for: 2m
+        labels: {priority: P2, severity: warning}
+        annotations:
+          summary: "{{ $labels.service }}: read replica {{ $labels.replica }} does not answer"
+          description: Its reads go to the other replica or the primary.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#replicaunreachable
+          dashboard: Infrastructure
+
+      - alert: KafkaBrokerMissing
+        # Fewer brokers than the most seen in the last day
+        expr: kafka_brokers < max_over_time(kafka_brokers[1d])
+        for: 5m
+        labels: {priority: P1, severity: critical, service: kafka}
+        annotations:
+          summary: "Kafka has {{ $value }} brokers, fewer than before"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#kafkabrokermissing
+
+      - alert: RedisDown
+        # Correctness is unaffected (cache, rate limits fail open); latency and database load rise
+        expr: redis_up == 0
+        for: 2m
+        labels: {priority: P1, severity: critical, service: redis}
+        annotations:
+          summary: "Redis ({{ $labels.instance }}) does not answer; rate limits are off"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#redisdown
 
       - alert: PaymentGatewayDeclinesSpike
         expr: |
           sum(rate(payment_operations_total{operation="authorize",outcome="declined"}[10m]))
             / clamp_min(sum(rate(payment_operations_total{operation="authorize"}[10m])), 0.001) > 0.5
         for: 10m
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning, service: payment-service}
         annotations:
           summary: "Over half of the payment authorizations are declined"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#paymentgatewaydeclinesspike
+          dashboard: Payment Pipeline
 
       - alert: PaymentOutcomeUnknown
         expr: sum(increase(payment_operations_total{outcome="unknown"}[15m])) > 5
-        for: 0m
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning, service: payment-service}
         annotations:
-          summary: "The payment gateway is not answering: outcomes are unknown"
+          summary: "The payment gateway is not answering clearly: {{ $value }} outcomes unknown in 15 minutes"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#paymentoutcomeunknown
+          dashboard: Payment Pipeline
 
-      - alert: ServiceDown
-        expr: up{job=~".*-service|api-gateway"} == 0
-        for: 2m
-        labels: {severity: critical}
+  # -------------------------------------------------------------------------------------------------
+  - name: capacity
+    rules:
+      # Nodes (node-exporter) and persistent volumes (kubelet): databases, Kafka, Redis, Elasticsearch
+      - alert: DiskSpaceCritical
+        expr: |
+          (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes < 0.10
+            and node_filesystem_readonly == 0)
+          or kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.10
+        for: 5m
+        labels: {priority: P0, severity: critical, service: platform}
         annotations:
-          summary: "{{ $labels.job }} cannot be scraped"
+          summary: "{{ with $labels.persistentvolumeclaim }}Volume {{ . }}{{ else }}{{ $labels.instance }} {{ $labels.mountpoint }}{{ end }}: {{ $value | humanizePercentage }} free"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#diskspacelow
 
-      - alert: ReplicaLagHigh
-        # Past max-lag (1 s) a replica gets no reads: the primary takes them (docs/read-replicas.md)
-        expr: max by (application, replica) (platform_db_replica_lag_seconds) > 1
-        for: 2m
-        labels: {severity: warning}
+      - alert: DiskSpaceLow
+        expr: |
+          (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes < 0.20
+            and node_filesystem_readonly == 0)
+          or kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.20
+        for: 15m
+        labels: {priority: P1, severity: critical, service: platform}
         annotations:
-          summary: "{{ $labels.application }}: read replica {{ $labels.replica }} is {{ $value | humanizeDuration }} behind"
+          summary: "{{ with $labels.persistentvolumeclaim }}Volume {{ . }}{{ else }}{{ $labels.instance }} {{ $labels.mountpoint }}{{ end }}: {{ $value | humanizePercentage }} free"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#diskspacelow
 
-      - alert: ReplicaUnreachable
-        expr: max by (application, replica) (platform_db_replica_up) == 0
-        for: 2m
-        labels: {severity: warning}
-        annotations:
-          summary: "{{ $labels.application }}: read replica {{ $labels.replica }} does not answer"
-
+  # -------------------------------------------------------------------------------------------------
   - name: sagas
     rules:
       - alert: SagaNeedsAPerson
         expr: sum(saga_manual_review) > 0
         for: 5m
-        labels: {severity: critical}
+        labels: {priority: P1, severity: critical, service: orchestration-service}
         annotations:
-          summary: "A saga waits for manual review"
+          summary: "{{ $value }} sagas wait for manual review"
+          description: A customer has paid or been charged and the booking is not settled.
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#saganeedsaperson
+          dashboard: Saga Monitoring
 
       - alert: SagaCompletionLow
         expr: |
@@ -90,10 +300,13 @@ groups:
             / clamp_min(sum(increase(saga_finished_total[30m])), 1) < 0.8
           and sum(increase(saga_finished_total[30m])) > 10
         for: 10m
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning, service: orchestration-service}
         annotations:
           summary: "Fewer than 80% of the sagas of the last 30 minutes completed"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#sagacompletionlow
+          dashboard: Saga Monitoring
 
+  # -------------------------------------------------------------------------------------------------
   - name: scheduled-jobs-and-events
     rules:
       - alert: ScheduledJobNotRunning
@@ -103,26 +316,30 @@ groups:
             or time() - job_last_success_timestamp_seconds{job="payment-reconciliation"} > 1500
             or time() - job_last_success_timestamp_seconds{job="saga-recovery"} > 300
         for: 5m
-        labels: {severity: critical}
+        labels: {priority: P1, severity: critical}
         annotations:
           summary: "Job {{ $labels.job }} has not finished without failures for {{ $value | humanizeDuration }}"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#scheduledjobnotrunning
 
       - alert: ScheduledJobFailing
         expr: sum by (job) (increase(job_runs_total{outcome=~"failure|partial"}[15m])) > 3
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning}
         annotations:
           summary: "Job {{ $labels.job }} keeps failing"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#scheduledjobfailing
 
       - alert: OrphanedPaymentsFound
         # Money was taken for a booking that was not confirmed: the saga missed something
         expr: sum(increase(payment_reconciliation_total[1h])) > 0
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning, service: orchestration-service}
         annotations:
           summary: "The reconciliation settled orphaned payments: look at why the saga left them"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#orphanedpaymentsfound
 
       - alert: OutboxBacklog
-        expr: max by (application) (outbox_pending) > 1000
+        expr: label_replace(max by (application) (outbox_pending) > 1000, "service", "$1", "application", "(.*)")
         for: 5m
-        labels: {severity: warning}
+        labels: {priority: P2, severity: warning}
         annotations:
-          summary: "{{ $labels.application }} has {{ $value }} events waiting to be sent to Kafka"
+          summary: "{{ $labels.service }} has {{ $value }} events waiting to be sent to Kafka"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#outboxbacklog

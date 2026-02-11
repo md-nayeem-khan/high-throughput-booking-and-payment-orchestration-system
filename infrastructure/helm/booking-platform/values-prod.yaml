@@ -162,3 +162,8 @@ redis:
       memory: 2Gi
     limits:
       memory: 2Gi
+
+# The alert rules, for the cluster's Prometheus Operator (docs/alerting.md)
+monitoring:
+  prometheusRule:
+    enabled: true

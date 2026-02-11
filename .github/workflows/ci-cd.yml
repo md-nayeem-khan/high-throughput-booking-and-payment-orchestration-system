@@ -128,13 +128,24 @@ jobs:
           curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
           echo "-----BEGIN PUBLIC KEY-----" > /tmp/dev.pem
           for env in dev staging prod; do
-            helm lint "$CHART" -f "$CHART/values-$env.yaml" --set-file auth.devToken.publicKey=/tmp/dev.pem
+            helm lint "$CHART" -f "$CHART/values-$env.yaml" --set-file auth.devToken.publicKey=/tmp/dev.pem \
+              --set-file monitoring.prometheusRule.rules=observability/prometheus/alerts.yml
             helm template booking-platform "$CHART" -n booking-platform -f "$CHART/values-$env.yaml" \
               --set-file auth.devToken.publicKey=/tmp/dev.pem --kube-version 1.30.0 \
+              --set-file monitoring.prometheusRule.rules=observability/prometheus/alerts.yml \
             | ./kubeconform -strict -summary -kubernetes-version 1.30.0 \
                 -schema-location default \
                 -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           done
+      # The alert rules load and do what their tests say; Alertmanager's routing is valid
+      - name: Alert rules and routing
+        run: |
+          docker run --rm -v "$PWD/observability/prometheus:/p" -w /p --entrypoint promtool \
+            prom/prometheus:v2.49.1 check rules alerts.yml
+          docker run --rm -v "$PWD/observability/prometheus:/p" -w /p --entrypoint promtool \
+            prom/prometheus:v2.49.1 test rules tests/alerts.test.yml
+          docker run --rm -v "$PWD/observability/alertmanager:/etc/alertmanager" --entrypoint amtool \
+            prom/alertmanager:v0.27.0 check-config /etc/alertmanager/alertmanager.yml
 
   # (4) Images: one per service, tagged with the commit
   images:

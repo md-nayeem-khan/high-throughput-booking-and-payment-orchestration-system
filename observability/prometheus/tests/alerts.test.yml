@@ -1,0 +1,195 @@
+# Unit tests of alerts.yml:
+#   docker run --rm -v "$PWD/observability/prometheus:/p" -w /p --entrypoint promtool \
+#     prom/prometheus:v2.49.1 test rules tests/alerts.test.yml
+rule_files:
+  - ../alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 2% of booking requests fail: P1, not P0
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="booking-service",status="500",uri="/api/v1/bookings"}'
+        values: '0+2x30'
+      - series: 'http_server_requests_seconds_count{application="booking-service",status="201",uri="/api/v1/bookings"}'
+        values: '0+98x30'
+      # Health checks do not count
+      - series: 'http_server_requests_seconds_count{application="booking-service",status="503",uri="/actuator/health"}'
+        values: '0+50x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ErrorRateHigh
+        exp_alerts:
+          - exp_labels: {application: booking-service, service: booking-service, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "booking-service: 2% of requests fail with a 5xx"
+              description: More than 1% of the requests to the service have failed for 5 minutes.
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#errorratehigh
+              dashboard: System Overview
+      - eval_time: 20m
+        alertname: ErrorRateCritical
+        exp_alerts: []
+
+  # 10% fail: P0
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="payment-service",status="502",uri="/api/v1/payments"}'
+        values: '0+10x10'
+      - series: 'http_server_requests_seconds_count{application="payment-service",status="201",uri="/api/v1/payments"}'
+        values: '0+90x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ErrorRateCritical
+        exp_alerts:
+          - exp_labels: {application: payment-service, service: payment-service, priority: P0, severity: critical}
+            exp_annotations:
+              summary: "payment-service: 10% of requests fail with a 5xx"
+              description: More than 5% of the requests to the service have failed for 2 minutes.
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#errorratecritical
+              dashboard: System Overview
+
+  # Sold out is not a failure; unavailable is. 90 of 100 servable requests succeed: below 95%
+  - interval: 1m
+    input_series:
+      - series: 'booking_requests_total{outcome="created"}'
+        values: '0+90x30'
+      - series: 'booking_requests_total{outcome="service_unavailable"}'
+        values: '0+10x30'
+      - series: 'booking_requests_total{outcome="sold_out"}'
+        values: '0+500x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BookingSuccessLow
+        exp_alerts:
+          - exp_labels: {service: booking-service, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "Only 90% of booking requests succeed (target 95%)"
+              description: Fewer than 95% of the booking requests that could succeed did, for 10 minutes.
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#bookingsuccesslow
+              dashboard: Booking Funnel
+      - eval_time: 25m
+        alertname: BookingSuccessCritical
+        exp_alerts: []
+
+  # A flash sale: mostly sold out, everything else succeeds. No alert
+  - interval: 1m
+    input_series:
+      - series: 'booking_requests_total{outcome="created"}'
+        values: '0+100x30'
+      - series: 'booking_requests_total{outcome="sold_out"}'
+        values: '0+5000x30'
+      - series: 'booking_requests_total{outcome="hold_limit_exceeded"}'
+        values: '0+300x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BookingSuccessLow
+        exp_alerts: []
+
+  # One of three instances down: a ticket. All down: a page
+  - interval: 1m
+    input_series:
+      - series: 'up{job="inventory-service",instance="inventory-0"}'
+        values: '0x10'
+      - series: 'up{job="inventory-service",instance="inventory-1"}'
+        values: '1x10'
+      - series: 'up{job="booking-service",instance="booking-0"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ServiceUnavailable
+        exp_alerts:
+          - exp_labels: {job: booking-service, service: booking-service, priority: P0, severity: critical}
+            exp_annotations:
+              summary: "booking-service: no instance can be scraped"
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#serviceunavailable
+              dashboard: System Overview
+
+  # The pool has threads waiting
+  - interval: 1m
+    input_series:
+      - series: 'hikaricp_connections_pending{application="booking-service",pool="HikariPool-1"}'
+        values: '0 0 3 4 5 6 7'
+      - series: 'hikaricp_connections_active{application="booking-service",pool="HikariPool-1"}'
+        values: '5 6 10 10 10 10 10'
+      - series: 'hikaricp_connections_max{application="booking-service",pool="HikariPool-1"}'
+        values: '10x6'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DatabasePoolExhausted
+        exp_alerts:
+          - exp_labels: {application: booking-service, pool: HikariPool-1, service: booking-service, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "booking-service: the database pool HikariPool-1 is exhausted"
+              description: Requests wait for a database connection; they fail after 3 seconds.
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#databasepoolexhausted
+              dashboard: Infrastructure
+
+  # A consumer group that stopped with 120 messages waiting is far behind; one that keeps up is not
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="notification-service",topic="notification-requests",partition="0"}'
+        values: '0 0 120x10'
+      - series: 'kafka_consumergroup_current_offset{consumergroup="notification-service",topic="notification-requests",partition="0"}'
+        values: '1000 1100 1100x10'
+      - series: 'kafka_consumergroup_lag{consumergroup="audit-service",topic="booking-events",partition="0"}'
+        values: '3x12'
+      - series: 'kafka_consumergroup_current_offset{consumergroup="audit-service",topic="booking-events",partition="0"}'
+        values: '0+600x12'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels: {consumergroup: notification-service, topic: notification-requests, service: notification-service, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "Consumer group notification-service is 1d 9h 20m 0s behind on notification-requests"
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#kafkaconsumerlaghigh
+              dashboard: Infrastructure
+
+  # A volume at 15% free: P1 only
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="booking-platform",persistentvolumeclaim="data-kafka-0"}'
+        values: '15x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="booking-platform",persistentvolumeclaim="data-kafka-0"}'
+        values: '100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DiskSpaceLow
+        exp_alerts:
+          - exp_labels: {namespace: booking-platform, persistentvolumeclaim: data-kafka-0, service: platform, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "Volume data-kafka-0: 15% free"
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#diskspacelow
+      - eval_time: 20m
+        alertname: DiskSpaceCritical
+        exp_alerts: []
+
+  # A replica 3 s behind for longer than 2 minutes; the other one keeps up; a third is down
+  - interval: 1m
+    input_series:
+      - series: 'platform_db_replica_lag_seconds{application="booking-service",replica="replica-1"}'
+        values: '0.2 3 3 3 3 3'
+      - series: 'platform_db_replica_lag_seconds{application="booking-service",replica="replica-2"}'
+        values: '0.1x5'
+      - series: 'platform_db_replica_up{application="payment-service",replica="replica-1"}'
+        values: '1 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ReplicaLagHigh
+        exp_alerts:
+          - exp_labels: {application: booking-service, replica: replica-1, service: booking-service, priority: P2, severity: warning}
+            exp_annotations:
+              summary: "booking-service: read replica replica-1 is 3s behind"
+              description: Its reads go to the primary until it catches up.
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#replicalaghigh
+              dashboard: Infrastructure
+      - eval_time: 4m
+        alertname: ReplicaUnreachable
+        exp_alerts:
+          - exp_labels: {application: payment-service, replica: replica-1, service: payment-service, priority: P2, severity: warning}
+            exp_annotations:
+              summary: "payment-service: read replica replica-1 does not answer"
+              description: Its reads go to the other replica or the primary.
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#replicaunreachable
+              dashboard: Infrastructure

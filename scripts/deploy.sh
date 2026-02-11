@@ -72,6 +72,7 @@ echo ">> deploying $tag to $environment ($NAMESPACE)"
 # awaited below
 helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" --create-namespace \
   -f "$values" --set global.image.tag="$tag" \
+  --set-file monitoring.prometheusRule.rules=observability/prometheus/alerts.yml \
   --wait --timeout "$TIMEOUT"
 
 if ! wait_for_rollouts; then

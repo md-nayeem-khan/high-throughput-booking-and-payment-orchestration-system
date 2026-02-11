@@ -1,0 +1,131 @@
+# Where alerts go, by their priority label (observability/prometheus/alerts.yml, docs/alerting.md):
+#   P0  PagerDuty service "Booking Platform - P0": pages at once, escalates after 5 minutes
+#   P1  PagerDuty service "Booking Platform - P1": pages, escalates after 15 minutes
+#   P2  Slack #booking-alerts: a ticket for working hours
+#   P3  nowhere (visible in Alertmanager and Grafana)
+# The secrets are files, never in this one: the PagerDuty integration keys (Events API v2) of the two
+# services and the Slack webhook URL. Kubernetes mounts them from the secret "alertmanager-receivers";
+# locally put them in observability/alertmanager/secrets/ (ignored by Git). Missing files only make
+# the notifications to that receiver fail, which Alertmanager logs.
+# Check it: docker run --rm -v "$PWD/observability/alertmanager:/a" --entrypoint amtool \
+#   prom/alertmanager:v0.27.0 check-config /a/alertmanager.yml
+global:
+  resolve_timeout: 5m
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl
+
+route:
+  receiver: slack-tickets
+  # One notification per alert and service, not one per pod
+  group_by: [alertname, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # The dead man's switch: always firing; the heartbeat monitor pages if it stops arriving
+    - matchers: [alertname="Watchdog"]
+      receiver: heartbeat
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+
+    - matchers: [priority="P0"]
+      receiver: pagerduty-p0
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 30m
+      # Also in Slack, so the people not on call see what is going on
+      continue: true
+    - matchers: [priority="P0"]
+      receiver: slack-incidents
+
+    - matchers: [priority="P1"]
+      receiver: pagerduty-p1
+      group_wait: 30s
+      repeat_interval: 1h
+      continue: true
+    - matchers: [priority="P1"]
+      receiver: slack-incidents
+
+    - matchers: [priority="P2"]
+      receiver: slack-tickets
+      repeat_interval: 12h
+
+    - matchers: [priority="P3"]
+      receiver: blackhole
+
+inhibit_rules:
+  # Nothing serves the service: its error rate and latency say nothing more
+  - source_matchers: [alertname="ServiceUnavailable"]
+    target_matchers: [alertname=~"ErrorRate.*|LatencyHigh|BookingSuccess.*|ServiceInstanceDown"]
+    equal: [service]
+  # The P0 of a pair makes its P1 redundant
+  - source_matchers: [alertname="ErrorRateCritical"]
+    target_matchers: [alertname="ErrorRateHigh"]
+    equal: [service]
+  - source_matchers: [alertname="BookingSuccessCritical"]
+    target_matchers: [alertname="BookingSuccessLow"]
+  - source_matchers: [alertname="DiskSpaceCritical"]
+    target_matchers: [alertname="DiskSpaceLow"]
+    equal: [instance, mountpoint, persistentvolumeclaim]
+  # The database is down: the pools empty and the jobs stop because of it
+  - source_matchers: [alertname="PostgresDown"]
+    target_matchers: [alertname=~"DatabasePoolExhausted|ScheduledJobNotRunning|ScheduledJobFailing"]
+
+receivers:
+  - name: pagerduty-p0
+    pagerduty_configs:
+      - routing_key_file: /etc/alertmanager/secrets/pagerduty-p0-routing-key
+        severity: critical
+        description: '{{ template "booking.title" . }}'
+        client: Alertmanager (booking platform)
+        client_url: '{{ template "booking.alertmanagerURL" . }}'
+        details:
+          firing: '{{ template "booking.details" . }}'
+          priority: '{{ .CommonLabels.priority }}'
+          service: '{{ .CommonLabels.service }}'
+          runbook: '{{ (index .Alerts 0).Annotations.runbook_url }}'
+        links:
+          - href: '{{ (index .Alerts 0).Annotations.runbook_url }}'
+            text: Runbook
+
+  - name: pagerduty-p1
+    pagerduty_configs:
+      - routing_key_file: /etc/alertmanager/secrets/pagerduty-p1-routing-key
+        severity: error
+        description: '{{ template "booking.title" . }}'
+        client: Alertmanager (booking platform)
+        client_url: '{{ template "booking.alertmanagerURL" . }}'
+        details:
+          firing: '{{ template "booking.details" . }}'
+          priority: '{{ .CommonLabels.priority }}'
+          service: '{{ .CommonLabels.service }}'
+          runbook: '{{ (index .Alerts 0).Annotations.runbook_url }}'
+        links:
+          - href: '{{ (index .Alerts 0).Annotations.runbook_url }}'
+            text: Runbook
+
+  - name: slack-incidents
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack-webhook-url
+        channel: '#booking-incidents'
+        send_resolved: true
+        title: '{{ template "booking.title" . }}'
+        text: '{{ template "booking.details" . }}'
+
+  - name: slack-tickets
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack-webhook-url
+        channel: '#booking-alerts'
+        send_resolved: true
+        title: '{{ template "booking.title" . }}'
+        text: '{{ template "booking.details" . }}'
+
+  # A heartbeat monitor (PagerDuty's, Dead Man's Snitch, Healthchecks.io): its URL is the secret
+  - name: heartbeat
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/heartbeat-url
+        send_resolved: false
+
+  - name: blackhole

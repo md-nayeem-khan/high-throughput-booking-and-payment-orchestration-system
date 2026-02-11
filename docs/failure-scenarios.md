@@ -309,7 +309,7 @@ The commands for each failure above are in **[runbook.md](runbook.md)**, checked
 | §3 poison messages, DLT redrive, outbox backlog | [§4 Kafka](runbook.md#4-kafka) |
 | §4 pool saturation, failover, long transactions | [§3 PostgreSQL](runbook.md#3-postgresql), [§5 Redis](runbook.md#5-redis) |
 | §8 a bad release or migration | [§6 Deployment rollback](runbook.md#6-deployment-rollback) |
-| Any of them, when it pages | [§1 Incident response](runbook.md#1-incident-response) |
+| Any of them, when it pages | [§1 Incident response](runbook.md#1-incident-response) and the alert's section in [alerting.md](alerting.md) |
 
 ## Related Documents
 

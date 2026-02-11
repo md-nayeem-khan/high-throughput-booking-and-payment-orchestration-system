@@ -44,7 +44,7 @@ Every series carries `application="<service>"`, and the scraper adds `job` and `
 
 ## Alerts
 
-`observability/prometheus/alerts.yml` (checked with `promtool check config`): booking P99 over the 300 ms SLO, 5xx rate over 2%, bookings queued for 10 minutes, an open circuit, a spike of declines, unknown payment outcomes, a service that cannot be scraped, a saga waiting for a person, and a low saga completion rate.
+`observability/prometheus/alerts.yml` holds 28 rules in six groups: the SLOs (error rate over 1 % and 5 %, P99 over 500 ms, booking success under 95 % and 80 %, booking P99 over the 300 ms SLO, bookings queued), availability (a service or an instance down, the `Watchdog`), dependencies (an open circuit, an exhausted connection pool, Kafka consumer lag over 60 s, PostgreSQL, Kafka brokers and Redis down, read replicas behind or unreachable, payment declines and unknown outcomes), capacity (disk under 20 % and 10 % free), sagas waiting for a person, and the scheduled jobs and the outbox. Each has a `priority` label (P0 pages at once, P1 pages within 15 minutes, P2 goes to Slack, P3 nowhere) that Alertmanager (`observability/alertmanager/alertmanager.yml`, port 19093 locally) routes to PagerDuty and Slack. The rules are unit-tested with `promtool` in CI and deployed to Kubernetes as a `PrometheusRule` by the Helm chart. **[alerting.md](alerting.md)** has what to do for each alert, the paging policy, the on-call rotation and the PagerDuty setup (Terraform in `infrastructure/pagerduty`).
 
 ## Checking it locally
 

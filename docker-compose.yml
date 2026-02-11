@@ -84,6 +84,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./infrastructure/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+      - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       # Over TCP, so the socket-only server used during initialisation is not reported healthy
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
@@ -193,6 +194,25 @@ services:
       - prometheus-data:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Routes Prometheus' alerts by priority: PagerDuty for P0 and P1, Slack for P2 (docs/alerting.md).
+  # The keys are files in observability/alertmanager/secrets (ignored by Git); without them the
+  # alerts are only shown here, and the failed notifications logged.
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.external-url=http://localhost:${ALERTMANAGER_PORT:-19093}
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-19093}:9093"
+    volumes:
+      - ./observability/alertmanager:/etc/alertmanager:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9093/-/healthy"]
       interval: 10s
       timeout: 5s
       retries: 10

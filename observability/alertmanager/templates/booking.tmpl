@@ -1,0 +1,19 @@
+{{/* Notification texts of alertmanager.yml */}}
+
+{{ define "booking.title" -}}
+[{{ .CommonLabels.priority }}{{ if eq .Status "resolved" }} RESOLVED{{ end }}] {{ .CommonLabels.alertname }}{{ with .CommonLabels.service }} ({{ . }}){{ end }}: {{ (index .Alerts 0).Annotations.summary }}
+{{- end }}
+
+{{ define "booking.details" -}}
+{{ range .Alerts -}}
+* {{ .Annotations.summary }}
+{{- with .Annotations.description }}
+  {{ . }}{{ end }}
+  Runbook: {{ .Annotations.runbook_url }}{{ with .Annotations.dashboard }} | Grafana: {{ . }}{{ end }}
+  Since {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}
+{{ end -}}
+{{- end }}
+
+{{ define "booking.alertmanagerURL" -}}
+{{ .ExternalURL }}/#/alerts?receiver={{ .Receiver | urlquery }}
+{{- end }}

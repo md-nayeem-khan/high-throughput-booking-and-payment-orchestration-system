@@ -64,3 +64,8 @@ kafka:
 
 schemaRegistry:
   replicas: 2
+
+# The alert rules, for the cluster's Prometheus Operator (docs/alerting.md)
+monitoring:
+  prometheusRule:
+    enabled: true

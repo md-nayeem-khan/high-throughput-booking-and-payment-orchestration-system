@@ -1,0 +1,11 @@
+# Copy to team.tfvars (ignored by Git) and put in the real addresses. Every address must already be a
+# PagerDuty user of the account.
+on_call_engineers = [
+  "engineer-1@example.com",
+  "engineer-2@example.com",
+  "engineer-3@example.com",
+  "engineer-4@example.com",
+]
+escalation_managers = ["engineering-manager@example.com"]
+time_zone           = "UTC"
+rotation_start      = "2026-02-09T10:00:00Z"
