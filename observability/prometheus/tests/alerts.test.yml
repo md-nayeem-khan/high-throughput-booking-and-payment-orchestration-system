@@ -193,3 +193,44 @@ tests:
               description: Its reads go to the other replica or the primary.
               runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#replicaunreachable
               dashboard: Infrastructure
+
+  # The API's address stops answering; the journey fails its booking step twice; then it stops
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="synthetic",instance="https://api.booking.example.com/api/v1/bookings",service="api-gateway"}'
+        values: '1 1 0 0 0 0 0 0'
+      - series: 'probe_success{job="synthetic",instance="https://auth.booking.example.com/realms/booking/.well-known/openid-configuration",service="platform"}'
+        values: '1x7'
+      - series: 'synthetic_journey_success{job="synthetic-journey"}'
+        values: '1 1 0x10'
+      - series: 'synthetic_journey_step_success{job="synthetic-journey",step="book"}'
+        values: '1 1 0x10'
+      - series: 'synthetic_journey_step_success{job="synthetic-journey",step="sign_in"}'
+        values: '1x12'
+      - series: 'synthetic_journey_last_run_timestamp_seconds{job="synthetic-journey"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: SyntheticProbeFailing
+        exp_alerts:
+          - exp_labels: {instance: "https://api.booking.example.com/api/v1/bookings", service: api-gateway, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "https://api.booking.example.com/api/v1/bookings fails its synthetic probe"
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#syntheticprobefailing
+              dashboard: System Overview
+      - eval_time: 9m
+        alertname: SyntheticJourneyFailing
+        exp_alerts:
+          - exp_labels: {service: platform, priority: P1, severity: critical}
+            exp_annotations:
+              summary: "The synthetic booking journey fails"
+              description: "Failed steps: book "
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#syntheticjourneyfailing
+              dashboard: Booking Funnel
+      - eval_time: 25m
+        alertname: SyntheticJourneyNotRunning
+        exp_alerts:
+          - exp_labels: {service: platform, priority: P2, severity: warning}
+            exp_annotations:
+              summary: "The synthetic booking journey has not run for 25m 0s"
+              runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#syntheticjourneynotrunning

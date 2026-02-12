@@ -1,0 +1,189 @@
+# Business events to the data warehouse: S3, Parquet, one partition per day (namespace
+# "booking-platform", Strimzi operator 0.40+). docs/observability-production.md
+#
+#   audit_log (notification_db, a read replica)
+#     --JDBC source, every 30 s, by id--> topic warehouse.business-events (Avro, Schema Registry)
+#     --S3 sink, Parquet + Snappy, by day-->
+#        s3://booking-platform-warehouse/events/warehouse.business-events/dt=YYYY-MM-DD/
+#
+# audit_log is the platform's append-only record of every domain event, one schema for all of
+# them (the type and the event as JSON), so the Parquet files keep one schema. Notification
+# requests stay out: they carry e-mail addresses and phone numbers.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaConnect
+metadata:
+  name: warehouse
+  namespace: booking-platform
+  annotations:
+    strimzi.io/use-connector-resources: "true"
+spec:
+  version: 3.6.1
+  replicas: 2
+  bootstrapServers: kafka-0.kafka-headless:9092,kafka-1.kafka-headless:9092,kafka-2.kafka-headless:9092
+  config:
+    group.id: warehouse-connect
+    offset.storage.topic: warehouse-connect-offsets
+    config.storage.topic: warehouse-connect-configs
+    status.storage.topic: warehouse-connect-status
+    config.storage.replication.factor: 3
+    offset.storage.replication.factor: 3
+    status.storage.replication.factor: 3
+    # Secrets from mounted files, never in the connector configuration
+    config.providers: file
+    config.providers.file.class: org.apache.kafka.common.config.provider.FileConfigProvider
+  build:
+    output:
+      type: docker
+      image: ghcr.io/md-nayeem-khan/warehouse-connect:1.0.0
+      pushSecret: ghcr-push
+    plugins:
+      - name: jdbc
+        artifacts:
+          - type: zip
+            url: https://d1i4a15mxbxib1.cloudfront.net/api/plugins/confluentinc/kafka-connect-jdbc/versions/10.7.6/confluentinc-kafka-connect-jdbc-10.7.6.zip
+      - name: s3
+        artifacts:
+          - type: zip
+            url: https://d1i4a15mxbxib1.cloudfront.net/api/plugins/confluentinc/kafka-connect-s3/versions/10.5.13/confluentinc-kafka-connect-s3-10.5.13.zip
+      - name: avro-converter
+        artifacts:
+          - type: zip
+            url: https://d1i4a15mxbxib1.cloudfront.net/api/plugins/confluentinc/kafka-connect-avro-converter/versions/7.6.1/confluentinc-kafka-connect-avro-converter-7.6.1.zip
+  externalConfiguration:
+    volumes:
+      # notification_db's read-only user (warehouse_reader): files "username", "password"
+      - name: warehouse-db
+        secret:
+          secretName: warehouse-db
+  # S3 access: the pods' IAM role (IRSA), allowed to write s3://booking-platform-warehouse only
+  template:
+    serviceAccount:
+      metadata:
+        annotations:
+          eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/booking-platform-warehouse-writer
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      memory: 2Gi
+  metricsConfig:
+    type: jmxPrometheusExporter
+    valueFrom:
+      configMapKeyRef:
+        name: warehouse-connect-metrics
+        key: metrics.yml
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaConnector
+metadata:
+  name: business-events-source
+  namespace: booking-platform
+  labels:
+    strimzi.io/cluster: warehouse
+spec:
+  class: io.confluent.connect.jdbc.JdbcSourceConnector
+  tasksMax: 1
+  config:
+    # A replica (docs/read-replicas.md): the export never loads the primary
+    connection.url: jdbc:postgresql://postgres-replicas.db.internal:5001/notification_db?sslmode=verify-full
+    connection.user: ${file:/opt/kafka/external-configuration/warehouse-db/username}
+    connection.password: ${file:/opt/kafka/external-configuration/warehouse-db/password}
+    # By recorded_at, then id. Concurrent consumers can commit their rows a little out of id order;
+    # reading only rows recorded over a minute ago leaves none behind
+    mode: timestamp+incrementing
+    timestamp.column.name: recorded_at
+    incrementing.column.name: id
+    timestamp.delay.interval.ms: 60000
+    # The connector appends its own WHERE: the filter sits in a subquery
+    query: >-
+      SELECT * FROM (
+        SELECT id, event_id::text AS event_id, topic, record_key, event_type,
+               payload::text AS payload, occurred_at, recorded_at
+        FROM audit_log
+        WHERE topic IN ('booking-events', 'payment-events', 'inventory-events')
+      ) AS business_events
+    topic.prefix: warehouse.business-events
+    poll.interval.ms: 30000
+    batch.max.rows: 5000
+    numeric.mapping: best_fit
+    key.converter: org.apache.kafka.connect.storage.StringConverter
+    value.converter: io.confluent.connect.avro.AvroConverter
+    value.converter.schema.registry.url: http://schema-registry:8081
+    transforms: key
+    transforms.key.type: org.apache.kafka.connect.transforms.ValueToKey
+    transforms.key.fields: event_id
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaConnector
+metadata:
+  name: business-events-s3
+  namespace: booking-platform
+  labels:
+    strimzi.io/cluster: warehouse
+spec:
+  class: io.confluent.connect.s3.S3SinkConnector
+  tasksMax: 3
+  config:
+    topics: warehouse.business-events
+    s3.bucket.name: booking-platform-warehouse
+    s3.region: eu-west-1
+    s3.sse.algorithm: aws:kms
+    topics.dir: events
+    storage.class: io.confluent.connect.s3.storage.S3Storage
+    format.class: io.confluent.connect.s3.format.parquet.ParquetFormat
+    parquet.codec: snappy
+    # One directory per day, by when the platform recorded the event (late events land in the
+    # day they arrived, so a past day's files never change)
+    partitioner.class: io.confluent.connect.storage.partitioner.TimeBasedPartitioner
+    path.format: "'dt'=YYYY-MM-dd"
+    partition.duration.ms: 86400000
+    locale: en-GB
+    timezone: UTC
+    timestamp.extractor: RecordField
+    timestamp.field: recorded_at
+    # A file per partition every 10 minutes or 50,000 events, whichever first
+    flush.size: 50000
+    rotate.schedule.interval.ms: 600000
+    schema.compatibility: BACKWARD
+    key.converter: org.apache.kafka.connect.storage.StringConverter
+    value.converter: io.confluent.connect.avro.AvroConverter
+    value.converter.schema.registry.url: http://schema-registry:8081
+    errors.tolerance: none
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: warehouse-connect-metrics
+  namespace: booking-platform
+data:
+  metrics.yml: |
+    lowercaseOutputName: true
+    rules:
+      - pattern: kafka.connect<type=connector-task-metrics, connector=(.+), task=(.+)><>(.+-total|.+-rate|.+-ratio|status)
+        name: kafka_connect_task_$3
+        labels: {connector: "$1", task: "$2"}
+      - pattern: kafka.connect<type=sink-task-metrics, connector=(.+), task=(.+)><>(.+)
+        name: kafka_connect_sink_task_$3
+        labels: {connector: "$1", task: "$2"}
+      - pattern: kafka.connect<type=source-task-metrics, connector=(.+), task=(.+)><>(.+)
+        name: kafka_connect_source_task_$3
+        labels: {connector: "$1", task: "$2"}
+      - pattern: kafka.connect<type=connect-worker-metrics>([^:]+):
+        name: kafka_connect_worker_$1
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: warehouse-connect
+  namespace: booking-platform
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      strimzi.io/cluster: warehouse
+      strimzi.io/kind: KafkaConnect
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      path: /metrics

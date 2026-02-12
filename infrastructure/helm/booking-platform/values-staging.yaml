@@ -67,5 +67,7 @@ schemaRegistry:
 
 # The alert rules, for the cluster's Prometheus Operator (docs/alerting.md)
 monitoring:
+  podMonitor:
+    enabled: true
   prometheusRule:
     enabled: true

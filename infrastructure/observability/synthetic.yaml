@@ -1,0 +1,157 @@
+# Synthetic monitoring in production (namespace "monitoring"): docs/observability-production.md
+#  - probes, every 30 s from inside the cluster through the public addresses, via blackbox-exporter
+#  - a booking journey every 5 minutes as a partner would make it: sign in, book, read, cancel
+# Alerts: SyntheticProbeFailing, SyntheticJourneyFailing, SyntheticJourneyNotRunning (alerts.yml).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: public-endpoints
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  jobName: synthetic
+  interval: 30s
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.monitoring:9115
+  targets:
+    staticConfig:
+      labels:
+        service: platform
+      static:
+        - https://auth.booking.example.com/realms/booking/.well-known/openid-configuration
+        - https://grafana.booking.example.com/api/health
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: api
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  jobName: synthetic
+  interval: 30s
+  module: http_401
+  prober:
+    url: blackbox-exporter.monitoring:9115
+  targets:
+    staticConfig:
+      labels:
+        service: api-gateway
+      static:
+        - https://api.booking.example.com/api/v1/bookings
+        - https://api.booking.example.com/api/v1/inventory/synthetic-monitor-item
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: synthetic-journey
+  namespace: monitoring
+data:
+  journey.sh: |
+    #!/bin/sh
+    # One booking, start to end, as the partner client "synthetic-monitor" (Keycloak, role PARTNER)
+    # on the item "synthetic-monitor-item" (huge capacity, never on sale). Each step's result and
+    # duration go to the Pushgateway; the booking is always cancelled, so nothing stays held.
+    set -u
+    API=https://api.booking.example.com
+    TOKEN_URL=https://auth.booking.example.com/realms/booking/protocol/openid-connect/token
+    METRICS=""
+    ok=1
+
+    step() { # name, then the command; records success and seconds
+      name=$1; shift
+      start=$(date +%s%N)
+      if "$@"; then result=1; else result=0; ok=0; fi
+      seconds=$(awk "BEGIN { print ($(date +%s%N) - $start) / 1e9 }")
+      METRICS="${METRICS}synthetic_journey_step_success{step=\"$name\"} $result
+    synthetic_journey_step_duration_seconds{step=\"$name\"} $seconds
+    "
+      return $((1 - result))
+    }
+
+    sign_in() {
+      TOKEN=$(curl -fsS --max-time 10 -d grant_type=client_credentials \
+        -u "synthetic-monitor:${CLIENT_SECRET}" "$TOKEN_URL" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+      [ -n "$TOKEN" ]
+    }
+    book() {
+      BOOKING=$(curl -fsS --max-time 10 -H "Authorization: Bearer $TOKEN" \
+        -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -H 'Content-Type: application/json' \
+        -d '{"itemId":"synthetic-monitor-item","quantity":1,"userId":"synthetic-user"}' \
+        "$API/api/v1/bookings" | sed -n 's/.*"bookingId":"\([^"]*\)".*/\1/p')
+      [ -n "$BOOKING" ]
+    }
+    read_back() {
+      curl -fsS --max-time 10 -o /dev/null -H "Authorization: Bearer $TOKEN" "$API/api/v1/bookings/$BOOKING"
+    }
+    cancel() {
+      curl -fsS --max-time 10 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" \
+        -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" "$API/api/v1/bookings/$BOOKING/cancel"
+    }
+
+    step sign_in sign_in && step book book && { step read read_back; step cancel cancel; }
+
+    curl -fsS --max-time 10 --data-binary @- "$PUSHGATEWAY/metrics/job/synthetic-journey" <<METRICS_END
+    # TYPE synthetic_journey_success gauge
+    synthetic_journey_success $ok
+    # TYPE synthetic_journey_last_run_timestamp_seconds gauge
+    synthetic_journey_last_run_timestamp_seconds $(date +%s)
+    $METRICS
+    METRICS_END
+    [ "$ok" = 1 ]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: synthetic-journey
+  namespace: monitoring
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: journey
+              image: curlimages/curl:8.6.0
+              command: ["sh", "/scripts/journey.sh"]
+              env:
+                - name: PUSHGATEWAY
+                  value: http://pushgateway.monitoring:9091
+                - name: CLIENT_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: synthetic-monitor
+                      key: client-secret
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+          volumes:
+            - name: scripts
+              configMap:
+                name: synthetic-journey

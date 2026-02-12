@@ -1,0 +1,28 @@
+# prometheus-blackbox-exporter (namespace "monitoring"): the probes of synthetic.yaml run through it.
+fullnameOverride: blackbox-exporter
+replicas: 2
+config:
+  modules:
+    # The answer must be one of the expected codes, over valid TLS, within the probe's timeout
+    http_2xx:
+      prober: http
+      timeout: 5s
+      http:
+        preferred_ip_protocol: ip4
+        fail_if_not_ssl: true
+        valid_status_codes: [200]
+    # The API answers an unauthenticated call with 401: the edge, the gateway and its token check
+    # are up, without a credential in the probe
+    http_401:
+      prober: http
+      timeout: 5s
+      http:
+        preferred_ip_protocol: ip4
+        fail_if_not_ssl: true
+        valid_status_codes: [401]
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi

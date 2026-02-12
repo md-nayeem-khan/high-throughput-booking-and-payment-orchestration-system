@@ -11,7 +11,11 @@ global:
     pullPolicy: IfNotPresent
 
 config:
-  springProfiles: json
+  # JSON on stdout, and the same lines to Logstash (infrastructure/observability/elastic.yaml)
+  springProfiles: json,elk
+  logstash:
+    host: booking-logs-ls-beats.logging
+    port: 5000
   # The API documents are in docs/openapi; production does not serve them
   apiDocs: false
   tracing:
@@ -113,12 +117,21 @@ networkPolicy:
                 kubernetes.io/metadata.name: monitoring
         ports:
           - port: 4318
-      # The external PostgreSQL (through its PgBouncer)
+      # Logstash (the services' log lines)
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: logging
+        ports:
+          - port: 5000
+      # The external PostgreSQL (through its PgBouncer), and its read replicas behind HAProxy
       - to:
           - ipBlock:
               cidr: 10.20.0.0/16
         ports:
           - port: 5432
+          - port: 5001
+          - port: 5002
 
 postgresql:
   enabled: false
@@ -165,5 +178,7 @@ redis:
 
 # The alert rules, for the cluster's Prometheus Operator (docs/alerting.md)
 monitoring:
+  podMonitor:
+    enabled: true
   prometheusRule:
     enabled: true

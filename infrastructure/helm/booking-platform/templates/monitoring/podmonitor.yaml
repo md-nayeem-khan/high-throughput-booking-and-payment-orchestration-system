@@ -1,0 +1,43 @@
+{{- /*
+How the cluster's Prometheus (kube-prometheus-stack) finds the services: every pod of the release,
+on the port of its prometheus.io/port annotation (the management port where there is one).
+*/ -}}
+{{- if .Values.monitoring.podMonitor.enabled }}
+{{- $ctx := dict "root" . "name" "booking-platform" }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: booking-platform
+  labels:
+    {{- include "bp.labels" $ctx | nindent 4 }}
+    {{- with .Values.monitoring.podMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: booking-platform
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          {{- range $name, $_ := .Values.services }}
+          - {{ $name }}
+          {{- end }}
+  podMetricsEndpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: {{ .Values.monitoring.podMonitor.interval }}
+      relabelings:
+        # The annotated port: the management port where the service has one
+        - sourceLabels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+          regex: '([^:]+)(?::\d+)?;(\d+)'
+          replacement: $1:$2
+          targetLabel: __address__
+        # job="booking-service", as in the compose Prometheus and the alert rules
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          targetLabel: job
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod
+{{- end }}

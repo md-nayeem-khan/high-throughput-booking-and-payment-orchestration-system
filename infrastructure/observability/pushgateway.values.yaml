@@ -1,0 +1,13 @@
+# prometheus-pushgateway (namespace "monitoring"): where the synthetic journey, a CronJob, leaves
+# its result for Prometheus.
+fullnameOverride: pushgateway
+serviceMonitor:
+  enabled: true
+  additionalLabels:
+    release: kube-prometheus-stack
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 64Mi

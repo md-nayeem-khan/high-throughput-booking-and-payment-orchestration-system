@@ -343,3 +343,36 @@ groups:
         annotations:
           summary: "{{ $labels.service }} has {{ $value }} events waiting to be sent to Kafka"
           runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#outboxbacklog
+
+  # -------------------------------------------------------------------------------------------------
+  # Synthetic monitoring: the platform as a customer meets it (infrastructure/observability/synthetic.yaml)
+  - name: synthetic
+    rules:
+      - alert: SyntheticProbeFailing
+        # A public address does not answer as expected, from inside the cluster through the edge
+        expr: max by (instance, service) (probe_success{job="synthetic"}) == 0
+        for: 3m
+        labels: {priority: P1, severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} fails its synthetic probe"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#syntheticprobefailing
+          dashboard: System Overview
+
+      - alert: SyntheticJourneyFailing
+        # Two runs in a row (every 5 minutes) could not sign in, book, read and cancel
+        expr: max(synthetic_journey_success) == 0
+        for: 6m
+        labels: {priority: P1, severity: critical, service: platform}
+        annotations:
+          summary: "The synthetic booking journey fails"
+          description: "Failed steps: {{ range query \"synthetic_journey_step_success == 0\" }}{{ .Labels.step }} {{ end }}"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#syntheticjourneyfailing
+          dashboard: Booking Funnel
+
+      - alert: SyntheticJourneyNotRunning
+        expr: time() - max(synthetic_journey_last_run_timestamp_seconds) > 900
+        for: 5m
+        labels: {priority: P2, severity: warning, service: platform}
+        annotations:
+          summary: "The synthetic booking journey has not run for {{ $value | humanizeDuration }}"
+          runbook_url: https://github.com/md-nayeem-khan/high-throughput-booking-and-payment-orchestration-system/blob/main/docs/alerting.md#syntheticjourneynotrunning

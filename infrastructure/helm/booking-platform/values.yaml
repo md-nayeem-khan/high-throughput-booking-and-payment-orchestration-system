@@ -307,6 +307,12 @@ rollouts:
 # Alerting (docs/alerting.md). With the Prometheus Operator in the cluster (kube-prometheus-stack),
 # the alert rules become a PrometheusRule that it loads; Alertmanager routes them by priority.
 monitoring:
+  # A PodMonitor for the Prometheus Operator, which ignores the prometheus.io annotations
+  podMonitor:
+    enabled: false
+    interval: 15s
+    labels:
+      release: kube-prometheus-stack
   prometheusRule:
     enabled: false
     # The content of observability/prometheus/alerts.yml: scripts/deploy.sh passes it with --set-file

@@ -151,6 +151,9 @@ A new alert needs: a `priority`, a `runbook_url` to a section here, a test in `a
 | [ScheduledJobFailing](#scheduledjobfailing) | P2 | over 3 failed or partial runs in 15 min | at once |
 | [OrphanedPaymentsFound](#orphanedpaymentsfound) | P2 | the reconciliation settled a payment in the last hour | at once |
 | [OutboxBacklog](#outboxbacklog) | P2 | over 1000 events waiting to be sent to Kafka | 5 min |
+| [SyntheticProbeFailing](#syntheticprobefailing) | P1 | a public address fails its probe (every 30 s) | 3 min |
+| [SyntheticJourneyFailing](#syntheticjourneyfailing) | P1 | two synthetic bookings in a row failed | 6 min |
+| [SyntheticJourneyNotRunning](#syntheticjourneynotrunning) | P2 | no synthetic booking for 15 minutes | 5 min |
 
 Requests to `/actuator/*` are left out of the HTTP alerts. The examples below use `k` and `$NS` from the [runbook](runbook.md).
 
@@ -303,6 +306,18 @@ Follow [runbook §4, consumer lag growing](runbook.md#consumer-lag-growing). Con
 ### OutboxBacklog
 
 **P2.** A service has more than 1000 events waiting in its outbox for 5 minutes: Kafka is unreachable or slow, or the relay is stuck. Nothing is lost (the events are in the database, in the same transaction as the change), but notifications and downstream consumers are late, and the outbox table grows. [Runbook §4, outbox backlog](runbook.md#outbox-backlog).
+
+### SyntheticProbeFailing
+
+**P1.** A public address has not answered as expected for 3 minutes, probed from inside the cluster through the ingress ([observability-production.md](observability-production.md#synthetic-monitoring)): the API (which must answer `401` to a call without a token), the identity provider's discovery document, Grafana. The probe sees what customers see: DNS, the certificate, the ingress, the gateway. If the services' own alerts are quiet, look at the edge: the ingress controller, the certificate (`probe_ssl_earliest_cert_expiry`), DNS.
+
+### SyntheticJourneyFailing
+
+**P1.** The synthetic journey (every 5 minutes: sign in as the partner client `synthetic-monitor`, book `synthetic-monitor-item`, read the booking, cancel it) failed twice in a row; the alert names the failed steps. `sign_in`: Keycloak or the client's secret. `book`: the booking path end to end, look at `BookingSuccessLow`, the circuits and the traces of the CronJob's requests (Jaeger, service `api-gateway`, user `synthetic-user`). `read` or `cancel`: the booking service. The job's own log: `k -n monitoring logs job/<latest synthetic-journey job>`.
+
+### SyntheticJourneyNotRunning
+
+**P2.** No journey result reached the Pushgateway for 15 minutes: the CronJob is not scheduled (`k -n monitoring get cronjob synthetic-journey`), cannot start, or cannot reach the Pushgateway. Until it runs again, the journey's alert cannot fire.
 
 ---
 

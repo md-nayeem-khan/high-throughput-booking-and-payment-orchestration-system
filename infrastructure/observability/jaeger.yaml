@@ -1,0 +1,61 @@
+# Distributed tracing in production, with the Jaeger operator (namespace "monitoring"). The
+# services send OTLP/HTTP to jaeger-collector.monitoring:4318 (values-prod.yaml, 10 % sampled);
+# spans are stored in the logging cluster's Elasticsearch, in daily indices kept 7 days.
+# docs/observability-production.md
+apiVersion: jaegertracing.io/v1
+kind: Jaeger
+metadata:
+  name: jaeger
+  namespace: monitoring
+spec:
+  strategy: production
+  collector:
+    replicas: 3
+    maxReplicas: 6
+    options:
+      collector:
+        otlp:
+          enabled: true
+        queue-size: 20000
+        num-workers: 100
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
+  query:
+    replicas: 2
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+  storage:
+    type: elasticsearch
+    # The user and password of the "jaeger" user in the logging cluster (deploy-observability.sh)
+    secretName: jaeger-elasticsearch
+    options:
+      es:
+        server-urls: https://booking-logs-es-http.logging:9200
+        index-prefix: traces
+        tls:
+          enabled: true
+          ca: /es/certificates/ca.crt
+        num-shards: 3
+        num-replicas: 1
+    esIndexCleaner:
+      enabled: true
+      numberOfDays: 7
+      schedule: "55 23 * * *"
+  volumeMounts:
+    - name: es-ca
+      mountPath: /es/certificates
+      readOnly: true
+  volumes:
+    - name: es-ca
+      secret:
+        secretName: booking-logs-es-http-certs-public
+  ingress:
+    enabled: false # through Grafana's Jaeger data source, behind its sign-in

@@ -1,0 +1,157 @@
+# kube-prometheus-stack (Prometheus Operator, Prometheus, Alertmanager, Grafana, node-exporter,
+# kube-state-metrics) for production: scripts/deploy-observability.sh installs it in "monitoring".
+# docs/observability-production.md explains the sizing.
+fullnameOverride: kube-prometheus-stack
+
+prometheus:
+  prometheusSpec:
+    replicas: 2 # both scrape everything; Alertmanager deduplicates their alerts
+    retention: 15d
+    retentionSize: 90GB
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # Rules and monitors from any namespace, if they carry the release label (the chart's do)
+    ruleSelector:
+      matchLabels:
+        release: kube-prometheus-stack
+    ruleNamespaceSelector: {}
+    podMonitorSelector:
+      matchLabels:
+        release: kube-prometheus-stack
+    podMonitorNamespaceSelector: {}
+    serviceMonitorSelector:
+      matchLabels:
+        release: kube-prometheus-stack
+    serviceMonitorNamespaceSelector: {}
+    probeSelector:
+      matchLabels:
+        release: kube-prometheus-stack
+    probeNamespaceSelector: {}
+    externalLabels:
+      cluster: production
+    resources:
+      requests:
+        cpu: "1"
+        memory: 8Gi
+      limits:
+        memory: 12Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: encrypted-ssd
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 100Gi
+    podAntiAffinity: hard
+
+alertmanager:
+  alertmanagerSpec:
+    replicas: 3 # a cluster: notifications survive a lost pod, and are sent once
+    retention: 120h
+    # The routing of observability/alertmanager/alertmanager.yml, with the PagerDuty keys and the
+    # Slack URL as files: secret "alertmanager-receivers" (docs/alerting.md, Setup)
+    configSecret: alertmanager-config
+    secrets:
+      - alertmanager-receivers
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: encrypted-ssd
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+    podAntiAffinity: hard
+
+grafana:
+  replicas: 2
+  # Sessions and settings in a database, so that the replicas agree (Grafana's own, in PostgreSQL)
+  envFromSecret: grafana-database
+  grafana.ini:
+    server:
+      root_url: https://grafana.booking.example.com
+    database:
+      type: postgres
+    auth.generic_oauth:
+      enabled: true
+      name: Keycloak
+      allow_sign_up: true
+      client_id: grafana
+      scopes: openid profile email roles
+      auth_url: https://auth.booking.example.com/realms/booking/protocol/openid-connect/auth
+      token_url: https://auth.booking.example.com/realms/booking/protocol/openid-connect/token
+      api_url: https://auth.booking.example.com/realms/booking/protocol/openid-connect/userinfo
+      role_attribute_path: contains(roles[*], 'ADMIN') && 'Admin' || contains(roles[*], 'SUPPORT') && 'Editor' || 'Viewer'
+    users:
+      viewers_can_edit: false
+  # The dashboards of observability/grafana: ConfigMaps labelled grafana_dashboard=1, loaded by
+  # the sidecar into the folder "Booking Platform"
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: false
+  additionalDataSources:
+    - name: Jaeger
+      type: jaeger
+      uid: jaeger
+      url: http://jaeger-query.monitoring:16686
+    - name: Logs
+      type: elasticsearch
+      uid: logs
+      url: https://booking-logs-es-http.logging:9200
+      jsonData:
+        index: logs-booking-*
+        timeField: "@timestamp"
+        logMessageField: message
+        logLevelField: level
+        tlsSkipVerify: false
+      basicAuth: true
+      basicAuthUser: grafana-reader
+      secureJsonData:
+        basicAuthPassword: $__file{/etc/secrets/grafana-reader/password}
+  extraSecretMounts:
+    - name: grafana-reader
+      secretName: grafana-reader
+      mountPath: /etc/secrets/grafana-reader
+      readOnly: true
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts: [grafana.booking.example.com]
+    tls:
+      - secretName: grafana-tls
+        hosts: [grafana.booking.example.com]
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
